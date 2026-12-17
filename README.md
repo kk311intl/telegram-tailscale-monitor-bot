@@ -57,6 +57,7 @@ pnpm exec wrangler d1 create tailscale-server-monitor
 | `HIDDEN_TAGS` | 空 | 首次啟用時隱藏的完整標籤，以逗號分隔，如 `tag:lab,tag:test`；在 Bot 中修改過後以 Bot 設定為準 |
 | `GEOIP_ENABLED` | `false` | `true` 才查國旗；資料去向見隱私說明 |
 | `TAILSCALE_TAILNET` | `-` | OAuth 所屬 Tailnet，通常不需另設 |
+| `HEALTH_SERVICE` | `tailscale-server-monitor` | `/health` 回應中的服務名稱 |
 
 用密碼管理器產生隨機 `WEBHOOK_SECRET`，建議 32 字元、上限 256，只用英文字母、數字、`_`、`-`（[Telegram 規則](https://core.telegram.org/bots/api#setwebhook)）。四項憑證存為 Worker **Secret**，不放入 `vars` 或設定檔。
 
@@ -100,9 +101,7 @@ Invoke-RestMethod https://YOUR_WORKER.workers.dev/health
 
 ### 升級
 
-升級時請套用全部 D1 遷移。`0008` 會移除已不用的設備到期索引。本版僅在設備狀態或資料改變時更新設備記錄，並共用每輪的最新檢查時間，減少 D1 寫入；每分鐘檢查、離線確認及恢復通知速度不變。
-
-設備未變時，個別記錄的檢查時間不會每分鐘重寫；資料新鮮度以每輪共用快照為準。首次離線觀察仍立即保存，60 秒內重複更新不會多算確認次數。
+升級時依序套用全部 D1 遷移；各版本是否新增遷移見 Release 說明。設定 GitHub Actions 部署後，也可以改由它在核准後完成遷移與部署（見下節）。
 
 備份資料，保留原有設定、資源 ID、Secrets 與遷移歷史，不重跑 `Copy-Item` 或 `d1 create`。對照[設定範例](wrangler.jsonc.example)補缺少的設定；舊設定若沒有 `durable_objects` 與 `migrations`，補上對應區塊，保留 `SCHEDULER` 與 `scheduler-v1`。
 
@@ -192,6 +191,7 @@ pnpm exec wrangler d1 create tailscale-server-monitor
 | `HIDDEN_TAGS` | 空 | 初回に非表示にする完全なタグ名をカンマ区切りで指定。例：`tag:lab,tag:test`。Bot で変更した後は Bot の設定が優先されます |
 | `GEOIP_ENABLED` | `false` | `true` の場合のみ国旗を検索。送信先はプライバシーの説明を参照 |
 | `TAILSCALE_TAILNET` | `-` | OAuth の対象 Tailnet。通常は追加設定不要 |
+| `HEALTH_SERVICE` | `tailscale-server-monitor` | `/health` の応答に入るサービス名 |
 
 パスワードマネージャーでランダムな `WEBHOOK_SECRET` を生成します。32 文字を推奨、上限 256 文字で、英数字・`_`・`-` のみ使います（[Telegram の規則](https://core.telegram.org/bots/api#setwebhook)）。4 つの資格情報は Worker の **Secret** として保存し、`vars` や設定ファイルには書きません。
 
@@ -235,9 +235,7 @@ Invoke-RestMethod https://YOUR_WORKER.workers.dev/health
 
 ### 更新
 
-更新時は D1 マイグレーションをすべて適用してください。`0008` は未使用の端末チェック期限インデックスを削除します。この版では端末の状態やデータが変わったときだけ端末レコードを更新し、各回の確認時刻をまとめて保存することで D1 書き込みを減らします。毎分の確認、オフライン判定、復旧通知の速さは変わりません。
-
-端末に変化がない場合、個別レコードの確認時刻は毎分更新されません。データの鮮度は各回の共通スナップショットで判断します。最初のオフライン観測はすぐ保存し、60 秒以内の再更新は判定回数に加えません。
+更新時は D1 マイグレーションを順にすべて適用してください。各版で追加されたマイグレーションは Release の説明にあります。GitHub Actions のデプロイを設定済みなら、承認後にマイグレーションとデプロイを任せることもできます（次の節）。
 
 データをバックアップし、設定、リソース ID、Secrets、マイグレーション履歴を保持します。`Copy-Item` と `d1 create` は再実行しません。[設定例](wrangler.jsonc.example)と比較し、不足する設定だけを追加します。古い設定に `durable_objects` と `migrations` がない場合は対応するブロックを補い、`SCHEDULER` と `scheduler-v1` を保持してください。
 
@@ -326,6 +324,7 @@ Put the new database's `database_id` in `wrangler.jsonc` and replace `ADMIN_USER
 | `HIDDEN_TAGS` | Empty | Exact comma-separated tags to hide at first start, e.g. `tag:lab,tag:test`; after a change in the bot, the bot setting applies |
 | `GEOIP_ENABLED` | `false` | Only `true` enables flags; see privacy for data sharing |
 | `TAILSCALE_TAILNET` | `-` | OAuth client's Tailnet; usually no setting is needed |
+| `HEALTH_SERVICE` | `tailscale-server-monitor` | Service name in the `/health` response |
 
 Generate a random `WEBHOOK_SECRET` in a password manager: 32 characters recommended, maximum 256, using only letters, digits, `_`, and `-` ([Telegram rules](https://core.telegram.org/bots/api#setwebhook)). Store the four credentials as Worker **secrets**, not in `vars` or config files.
 
@@ -369,9 +368,7 @@ Invoke-RestMethod https://YOUR_WORKER.workers.dev/health
 
 ### Upgrading
 
-Apply all D1 migrations when upgrading. `0008` removes the unused device due-time index. This version updates device records only when their state or data changes and stores each round's latest check times together to reduce D1 writes. Minute-by-minute checks, offline confirmation, and recovery alert timing are unchanged.
-
-An unchanged device's own check timestamp is not rewritten every minute; freshness comes from the shared snapshot for each round. The first offline observation is still saved immediately, and repeated refreshes within 60 seconds do not add confirmations.
+Apply all D1 migrations in order when upgrading; each release note says whether it adds one. With the GitHub Actions deployment set up, it can apply migrations and deploy after approval instead (see the next section).
 
 Back up data and keep existing settings, resource IDs, secrets, and migration history. Do not rerun `Copy-Item` or `d1 create`. Compare the [config example](wrangler.jsonc.example) and add missing settings only. If an older config lacks `durable_objects` and `migrations`, add those blocks, retaining `SCHEDULER` and `scheduler-v1`.
 
