@@ -1,0 +1,85 @@
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+
+  # Runs only in a repository that opts in with the DEPLOY_ENABLED variable,
+  # and waits for a reviewer on the production environment before touching Cloudflare.
+  deploy:
+    needs: test
+    if: vars.DEPLOY_ENABLED == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Write deployment config
+        run: node tools/render-wrangler-config.mjs
+        env:
+          WORKER_NAME: ${{ vars.WORKER_NAME }}
+          D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          ADMIN_USER_ID: ${{ secrets.ADMIN_USER_ID }}
+          OFFLINE_AFTER: ${{ vars.OFFLINE_AFTER }}
+          BOT_LANGUAGE: ${{ vars.BOT_LANGUAGE }}
+          TIME_ZONE: ${{ vars.TIME_ZONE }}
+          BOT_TITLE: ${{ vars.BOT_TITLE }}
+          HIDDEN_TAGS: ${{ vars.HIDDEN_TAGS }}
+          GEOIP_ENABLED: ${{ vars.GEOIP_ENABLED }}
+          HEALTH_SERVICE: ${{ vars.HEALTH_SERVICE }}
+      # Wrangler prints bindings, variables and the Worker URL; public logs keep only the result lines.
+      - name: Apply D1 migrations
+        run: |
+          if ! pnpm exec wrangler d1 migrations apply STATUS_DB --remote --config wrangler.jsonc > migrate.log 2>&1; then
+            grep -viE 'env\.|https?://' migrate.log | tail -n 30; exit 1
+          fi
+          grep -iE 'no migrations|applied|✅' migrate.log | grep -viE 'https?://' || true
+      - name: Deploy Worker
+        run: |
+          if ! pnpm exec wrangler deploy --config wrangler.jsonc > deploy.log 2>&1; then
+            grep -viE 'env\.|https?://' deploy.log | tail -n 30; exit 1
+          fi
+          grep -E 'Current Version ID|Uploaded|Deployed' deploy.log | grep -viE 'https?://'
+      - name: Check health
+        env:
+          HEALTH_URL: ${{ secrets.HEALTH_URL }}
+        run: |
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 "$HEALTH_URL" | grep -q '"fresh":true'; then echo "Health check passed"; exit 0; fi
+            sleep 15
+          done
+          echo "Health check did not report fresh data within three minutes"; exit 1

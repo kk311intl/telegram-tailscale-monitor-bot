@@ -116,6 +116,15 @@ pnpm exec wrangler deploy --config wrangler.jsonc
 
 未變更的 Secret 不需重輸。Worker 網址或語言改變時，再執行 [Webhook 工具](tools/Register-TelegramWebhook.ps1)。
 
+### GitHub Actions 部署（可選）
+
+`.github/workflows/deploy.yml` 會在推送與 PR 時執行測試。若要讓它部署，在 repository 建立 `production` environment 並設定 Required reviewers，再加入 repository variable `DEPLOY_ENABLED=true`；推送到 `main` 後，部署會等審核者核准才執行 D1 遷移與 deploy，最後檢查 `/health`。
+
+- Environment secrets：`CLOUDFLARE_API_TOKEN`（只需 Workers Scripts 編輯、D1 編輯與帳戶設定讀取）、`CLOUDFLARE_ACCOUNT_ID`、`D1_DATABASE_ID`、`ADMIN_USER_ID`、`HEALTH_URL`（`https://…/health`）。
+- Environment variables：`WORKER_NAME`、`D1_DATABASE_NAME`，以及需要覆寫時的 `OFFLINE_AFTER`、`BOT_LANGUAGE`、`TIME_ZONE`、`BOT_TITLE`、`HIDDEN_TAGS`、`GEOIP_ENABLED`、`HEALTH_SERVICE`。
+
+部署時由 `tools/render-wrangler-config.mjs` 以範例與上述值產生 `wrangler.jsonc`。Bot Token、Webhook Secret 與 Tailscale 憑證仍只存在 Worker Secrets。公開 repository 的 Actions 日誌任何人都能看，工作流程只輸出部署結果，不輸出設定值與網址。
+
 ### 隱私與限制
 
 D1 保存設備名稱、標籤、Tailscale IP、公開端點 IP、狀態與時間等資料。隱藏 IP 不代表匿名化；`HIDDEN_TAGS` 不刪除已保存資料，也不限制 OAuth 的 API 讀取權限。
@@ -242,6 +251,15 @@ pnpm exec wrangler deploy --config wrangler.jsonc
 
 変更していない Secret の再入力は不要です。Worker URL または言語を変えた場合は [Webhook ツール](tools/Register-TelegramWebhook.ps1)を再実行します。
 
+### GitHub Actions でのデプロイ（任意）
+
+`.github/workflows/deploy.yml` はプッシュと PR でテストを実行します。デプロイさせるには、repository に `production` environment を作って Required reviewers を設定し、repository variable `DEPLOY_ENABLED=true` を追加します。`main` へのプッシュ後、レビュアーが承認してから D1 マイグレーションとデプロイを行い、最後に `/health` を確認します。
+
+- Environment secrets：`CLOUDFLARE_API_TOKEN`（Workers Scripts 編集、D1 編集、アカウント設定の読み取りのみ）、`CLOUDFLARE_ACCOUNT_ID`、`D1_DATABASE_ID`、`ADMIN_USER_ID`、`HEALTH_URL`（`https://…/health`）。
+- Environment variables：`WORKER_NAME`、`D1_DATABASE_NAME`、必要に応じて `OFFLINE_AFTER`、`BOT_LANGUAGE`、`TIME_ZONE`、`BOT_TITLE`、`HIDDEN_TAGS`、`GEOIP_ENABLED`、`HEALTH_SERVICE`。
+
+デプロイ時に `tools/render-wrangler-config.mjs` が設定例と上記の値から `wrangler.jsonc` を作ります。Bot Token、Webhook Secret、Tailscale の認証情報は Worker Secrets のみに置きます。公開 repository の Actions ログは誰でも見られるため、ワークフローはデプロイ結果だけを出力し、設定値や URL は出しません。
+
 ### プライバシーと制限
 
 D1 には端末名、タグ、Tailscale IP、公開エンドポイント IP、状態、時刻などが保存されます。IP の非表示は匿名化ではありません。`HIDDEN_TAGS` は保存済みデータを削除せず、OAuth の API 読み取り権限も制限しません。
@@ -366,6 +384,15 @@ pnpm exec wrangler deploy --config wrangler.jsonc
 ```
 
 Unchanged secrets need no re-entry. Rerun the [webhook tool](tools/Register-TelegramWebhook.ps1) if the Worker URL or language changes.
+
+### Deploying with GitHub Actions (optional)
+
+`.github/workflows/deploy.yml` runs the tests on pushes and pull requests. To let it deploy, create a `production` environment with required reviewers and add the repository variable `DEPLOY_ENABLED=true`. After a push to `main`, the deployment waits for a reviewer's approval before applying D1 migrations and deploying, then checks `/health`.
+
+- Environment secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts edit, D1 edit and account settings read only), `CLOUDFLARE_ACCOUNT_ID`, `D1_DATABASE_ID`, `ADMIN_USER_ID`, `HEALTH_URL` (`https://…/health`).
+- Environment variables: `WORKER_NAME`, `D1_DATABASE_NAME`, and when needed `OFFLINE_AFTER`, `BOT_LANGUAGE`, `TIME_ZONE`, `BOT_TITLE`, `HIDDEN_TAGS`, `GEOIP_ENABLED`, `HEALTH_SERVICE`.
+
+At deploy time `tools/render-wrangler-config.mjs` builds `wrangler.jsonc` from the example and these values. The bot token, webhook secret and Tailscale credentials stay in Worker Secrets only. Actions logs of a public repository are visible to anyone, so the workflow prints only the deployment result, not configuration values or URLs.
 
 ### Privacy and limitations
 
