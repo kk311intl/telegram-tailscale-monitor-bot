@@ -24,8 +24,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
 
-  # Runs only in a repository that opts in with the DEPLOY_ENABLED variable,
-  # and waits for a reviewer on the production environment before touching Cloudflare.
+  # Runs only in a repository that opts in with the DEPLOY_ENABLED variable, after the tests pass.
+  # Required reviewers set on the production environment, if any, must approve before it touches Cloudflare.
   deploy:
     needs: test
     if: vars.DEPLOY_ENABLED == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

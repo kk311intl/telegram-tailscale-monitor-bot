@@ -2,7 +2,7 @@
 
 [中文](#zh-tw) · [日本語](#ja) · [English](#en)
 
-`v1.5.0` · [GPL-3.0-only](LICENSE)
+`v1.6.0` · [GPL-3.0-only](LICENSE)
 
 <a id="zh-tw"></a>
 
@@ -101,7 +101,7 @@ Invoke-RestMethod https://YOUR_WORKER.workers.dev/health
 
 ### 升級
 
-升級時依序套用全部 D1 遷移；各版本是否新增遷移見 Release 說明。設定 GitHub Actions 部署後，也可以改由它在核准後完成遷移與部署（見下節）。
+升級時依序套用全部 D1 遷移；各版本是否新增遷移見 Release 說明。設定 GitHub Actions 部署後，也可以改由它完成遷移與部署（見下節）。
 
 備份資料，保留原有設定、資源 ID、Secrets 與遷移歷史，不重跑 `Copy-Item` 或 `d1 create`。對照[設定範例](wrangler.jsonc.example)補缺少的設定；舊設定若沒有 `durable_objects` 與 `migrations`，補上對應區塊，保留 `SCHEDULER` 與 `scheduler-v1`。
 
@@ -117,7 +117,7 @@ pnpm exec wrangler deploy --config wrangler.jsonc
 
 ### GitHub Actions 部署（可選）
 
-`.github/workflows/deploy.yml` 會在推送與 PR 時執行測試。若要讓它部署，在 repository 建立 `production` environment 並設定 Required reviewers，再加入 repository variable `DEPLOY_ENABLED=true`；推送到 `main` 後，部署會等審核者核准才執行 D1 遷移與 deploy，最後檢查 `/health`。
+`.github/workflows/deploy.yml` 會在推送與 PR 時執行測試。若要讓它部署，在 repository 建立 `production` environment，再加入 repository variable `DEPLOY_ENABLED=true`；推送到 `main` 且測試通過後，執行 D1 遷移與 deploy，最後檢查 `/health`。想在部署前人工確認，可在 environment 設定 Required reviewers，部署會等核准後才執行。
 
 - Environment secrets：`CLOUDFLARE_API_TOKEN`（只需 Workers Scripts 編輯、D1 編輯與帳戶設定讀取）、`CLOUDFLARE_ACCOUNT_ID`、`D1_DATABASE_ID`、`ADMIN_USER_ID`、`HEALTH_URL`（`https://…/health`）。
 - Environment variables：`WORKER_NAME`、`D1_DATABASE_NAME`，以及需要覆寫時的 `OFFLINE_AFTER`、`BOT_LANGUAGE`、`TIME_ZONE`、`BOT_TITLE`、`HIDDEN_TAGS`、`GEOIP_ENABLED`、`HEALTH_SERVICE`、`TAILSCALE_TAILNET`。
@@ -235,7 +235,7 @@ Invoke-RestMethod https://YOUR_WORKER.workers.dev/health
 
 ### 更新
 
-更新時は D1 マイグレーションを順にすべて適用してください。各版で追加されたマイグレーションは Release の説明にあります。GitHub Actions のデプロイを設定済みなら、承認後にマイグレーションとデプロイを任せることもできます（次の節）。
+更新時は D1 マイグレーションを順にすべて適用してください。各版で追加されたマイグレーションは Release の説明にあります。GitHub Actions のデプロイを設定済みなら、マイグレーションとデプロイを任せることもできます（次の節）。
 
 データをバックアップし、設定、リソース ID、Secrets、マイグレーション履歴を保持します。`Copy-Item` と `d1 create` は再実行しません。[設定例](wrangler.jsonc.example)と比較し、不足する設定だけを追加します。古い設定に `durable_objects` と `migrations` がない場合は対応するブロックを補い、`SCHEDULER` と `scheduler-v1` を保持してください。
 
@@ -251,7 +251,7 @@ pnpm exec wrangler deploy --config wrangler.jsonc
 
 ### GitHub Actions でのデプロイ（任意）
 
-`.github/workflows/deploy.yml` はプッシュと PR でテストを実行します。デプロイさせるには、repository に `production` environment を作って Required reviewers を設定し、repository variable `DEPLOY_ENABLED=true` を追加します。`main` へのプッシュ後、レビュアーが承認してから D1 マイグレーションとデプロイを行い、最後に `/health` を確認します。
+`.github/workflows/deploy.yml` はプッシュと PR でテストを実行します。デプロイさせるには、repository に `production` environment を作り、repository variable `DEPLOY_ENABLED=true` を追加します。`main` へのプッシュ後、テストが通ると D1 マイグレーションとデプロイを行い、最後に `/health` を確認します。デプロイ前に人の確認を挟みたい場合は、environment に Required reviewers を設定すると承認後に実行されます。
 
 - Environment secrets：`CLOUDFLARE_API_TOKEN`（Workers Scripts 編集、D1 編集、アカウント設定の読み取りのみ）、`CLOUDFLARE_ACCOUNT_ID`、`D1_DATABASE_ID`、`ADMIN_USER_ID`、`HEALTH_URL`（`https://…/health`）。
 - Environment variables：`WORKER_NAME`、`D1_DATABASE_NAME`、必要に応じて `OFFLINE_AFTER`、`BOT_LANGUAGE`、`TIME_ZONE`、`BOT_TITLE`、`HIDDEN_TAGS`、`GEOIP_ENABLED`、`HEALTH_SERVICE`、`TAILSCALE_TAILNET`。
@@ -368,7 +368,7 @@ Invoke-RestMethod https://YOUR_WORKER.workers.dev/health
 
 ### Upgrading
 
-Apply all D1 migrations in order when upgrading; each release note says whether it adds one. With the GitHub Actions deployment set up, it can apply migrations and deploy after approval instead (see the next section).
+Apply all D1 migrations in order when upgrading; each release note says whether it adds one. With the GitHub Actions deployment set up, it can apply migrations and deploy instead (see the next section).
 
 Back up data and keep existing settings, resource IDs, secrets, and migration history. Do not rerun `Copy-Item` or `d1 create`. Compare the [config example](wrangler.jsonc.example) and add missing settings only. If an older config lacks `durable_objects` and `migrations`, add those blocks, retaining `SCHEDULER` and `scheduler-v1`.
 
@@ -384,7 +384,7 @@ Unchanged secrets need no re-entry. Rerun the [webhook tool](tools/Register-Tele
 
 ### Deploying with GitHub Actions (optional)
 
-`.github/workflows/deploy.yml` runs the tests on pushes and pull requests. To let it deploy, create a `production` environment with required reviewers and add the repository variable `DEPLOY_ENABLED=true`. After a push to `main`, the deployment waits for a reviewer's approval before applying D1 migrations and deploying, then checks `/health`.
+`.github/workflows/deploy.yml` runs the tests on pushes and pull requests. To let it deploy, create a `production` environment and add the repository variable `DEPLOY_ENABLED=true`. After a push to `main` passes the tests, it applies D1 migrations, deploys, then checks `/health`. To review each deployment first, add required reviewers to the environment; the deployment then waits for approval.
 
 - Environment secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts edit, D1 edit and account settings read only), `CLOUDFLARE_ACCOUNT_ID`, `D1_DATABASE_ID`, `ADMIN_USER_ID`, `HEALTH_URL` (`https://…/health`).
 - Environment variables: `WORKER_NAME`, `D1_DATABASE_NAME`, and when needed `OFFLINE_AFTER`, `BOT_LANGUAGE`, `TIME_ZONE`, `BOT_TITLE`, `HIDDEN_TAGS`, `GEOIP_ENABLED`, `HEALTH_SERVICE`, `TAILSCALE_TAILNET`.
