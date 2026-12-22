@@ -51,11 +51,10 @@ test('native D1 preserves status notifications and cached flags after stable pol
   const require = createRequire(import.meta.url);
   const dependencies = [require.resolve('wrangler/package.json')];
   const { Miniflare, convertV4MiniflareOptions } = await import(pathToFileURL(require.resolve('miniflare', { paths: dependencies })));
-  const modules = ['index.js', 'helpers.js', 'i18n.js', 'update-lifecycle.js', 'api-runtime.js'].map(file => ({
+  const modules = readdirSync(new URL('../src/', import.meta.url)).filter(file => file.endsWith('.js')).map(file => ({
     type: 'ESModule',
     path: fileURLToPath(new URL('../src/' + file, import.meta.url)),
-    contents: readFileSync(new URL('../src/' + file, import.meta.url), 'utf8') +
-      (file === 'index.js' ? '\nexport {drainNotificationOutbox};' : '')
+    contents: readFileSync(new URL('../src/' + file, import.meta.url), 'utf8')
   }));
   const worker = `import {runScheduledChecks} from './index.js';
     export {StatusScheduler} from './index.js';

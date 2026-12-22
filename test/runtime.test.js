@@ -5,12 +5,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { requestJson, retrySeconds, readBoundedText } from '../src/api-runtime.js';
 import { normalizeTailscaleDevice, hasHiddenTag, extractPublicEndpoint } from '../src/helpers.js';
 
-let source = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
-for (const file of ['helpers.js', 'i18n.js', 'update-lifecycle.js', 'api-runtime.js']) {
-  source = source.replace(JSON.stringify('./' + file), JSON.stringify(new URL('../src/' + file, import.meta.url).href));
-}
-source += '\nexport {editOrSend, enrichDeviceCountries, refreshDeviceCountries, dashboardView, deviceListView, deviceDetailView, drainNotificationOutbox, sendStatusNotification, truncate, markDeliverySent, recordDeliveryFailure};\n//# sourceURL=runtime-under-test.js';
-const app = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+import * as entry from '../src/index.js';
+import * as tailscale from '../src/tailscale.js';
+import * as notifications from '../src/notifications.js';
+import * as views from '../src/views.js';
+import * as telegramClient from '../src/telegram.js';
+import { truncate } from '../src/helpers.js';
+
+const app = { ...entry, ...tailscale, ...notifications, ...views, ...telegramClient, truncate };
 const now = () => Math.floor(Date.now() / 1000);
 const response = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
 

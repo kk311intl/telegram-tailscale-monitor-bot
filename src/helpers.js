@@ -190,3 +190,31 @@ export function notificationFailurePlan(error, previousAttempts, now) {
     : Math.min(3600, 60 * (2 ** Math.min(nextAttempts - 1, 6)));
   return { terminal: false, attempts: nextAttempts, nextAttemptAt: Number(now) + retryDelay };
 }
+
+export function parseLastSeenSnapshot(value) {
+  try { return new Map(JSON.parse(value || '[]')); }
+  catch { return new Map(); }
+}
+
+export function parseDevice(value) {
+  try {
+    const parsed = JSON.parse(String(value || "[]"));
+    return Array.isArray(parsed) && parsed[0] && typeof parsed[0] === "object" ? parsed[0] : {};
+  } catch { return {}; }
+}
+
+export function formatTailscaleTime(value, timeZone, lang) {
+  const seconds = Math.floor(Date.parse(String(value || "")) / 1000);
+  return Number.isFinite(seconds) ? formatLocalTime(seconds, timeZone) : t(lang, "noTime");
+}
+
+export function truncate(value, length) { const characters = Array.from(String(value || "")); return characters.length > length ? `${characters.slice(0, length - 1).join("")}…` : characters.join(""); }
+
+export function statusIcon(status) { return status === "up" ? "🟢" : status === "down" ? "🔴" : "⚪"; }
+
+export function statusLabel(status, lang) { return t(lang, status === "up" ? "online" : status === "down" ? "offline" : "pending"); }
+
+export function deviceLabel(name, device, env) {
+  const flag = env.GEOIP_ENABLED === "true" ? countryCodeToFlag(device?.country) : "";
+  return `${name}${flag ? ` ${flag}` : ""}`;
+}

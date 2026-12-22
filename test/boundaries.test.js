@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fetchTailscaleDevices } from "../src/index.js";
+import { readFileSync, readdirSync } from "node:fs";
+import { fetchTailscaleDevices } from "../src/tailscale.js";
 
-const source = readFileSync(new URL("../src/index.js", import.meta.url), "utf8");
+// Worker source checks span every module under src/.
+const source = readdirSync(new URL("../src/", import.meta.url)).filter(file => file.endsWith(".js")).sort()
+  .map(file => readFileSync(new URL("../src/" + file, import.meta.url), "utf8")).join("\n");
 const translations = readFileSync(new URL("../src/i18n.js", import.meta.url), "utf8");
 const updateLifecycle = readFileSync(new URL("../src/update-lifecycle.js", import.meta.url), "utf8");
 const config = readFileSync(new URL("../wrangler.jsonc.example", import.meta.url), "utf8");
@@ -65,7 +67,8 @@ test("device rows hide API age and details hide observation counters", () => {
 test("Telegram UI hides the tailnet name and recovery uses the previous offline snapshot", () => {
   assert.doesNotMatch(source, /payload\.device\.name \|\| payload\.device\.id/);
   assert.doesNotMatch(source, /device\.name \|\| device\.id \|\| row\.host/);
-  const notification = source.slice(source.indexOf("async function sendStatusNotification"), source.indexOf("async function syncWarning"));
+  const notificationStart = source.indexOf("async function sendStatusNotification");
+  const notification = source.slice(notificationStart, source.indexOf("\nexport ", notificationStart + 1));
   assert.match(notification, /formatTailscaleTime\(payload\.device\.lastSeen, env\.TIME_ZONE, env\.BOT_LANGUAGE\)/);
   assert.doesNotMatch(notification, /previousLastSeen|offlineConfirmed/);
   assert.match(translations, /lastOnline: "最後在線"/);
