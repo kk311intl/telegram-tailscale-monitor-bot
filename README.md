@@ -126,7 +126,7 @@ pnpm exec wrangler deploy --config wrangler.jsonc
 
 ### 隱私與限制
 
-D1 保存設備名稱、標籤、Tailscale IP、公開端點 IP、狀態與時間等資料。隱藏 IP 不代表匿名化；`HIDDEN_TAGS` 不刪除已保存資料，也不限制 OAuth 的 API 讀取權限。
+D1 保存設備名稱、標籤、Tailscale IP、公開端點 IP、狀態與時間等資料。隱藏 IP 不代表匿名化；`HIDDEN_TAGS` 不限制 OAuth 的 API 讀取權限。被標籤隱藏或從 Tailscale 移除的設備會立即停止顯示，資料保留 90 天，期間重新出現沿用原紀錄，滿 90 天後連同其事件與通知刪除。狀態事件與已處理的通知保留 90 天。
 
 GeoIP 預設關閉。啟用後，公開端點 IP 可能送至 [Country.is](https://country.is/) 推斷國旗。API 無法確認目前活躍介面，VPN、代理或多個端點都可能影響結果；國旗不保證是設備實際所在地。
 
@@ -260,7 +260,7 @@ pnpm exec wrangler deploy --config wrangler.jsonc
 
 ### プライバシーと制限
 
-D1 には端末名、タグ、Tailscale IP、公開エンドポイント IP、状態、時刻などが保存されます。IP の非表示は匿名化ではありません。`HIDDEN_TAGS` は保存済みデータを削除せず、OAuth の API 読み取り権限も制限しません。
+D1 には端末名、タグ、Tailscale IP、公開エンドポイント IP、状態、時刻などが保存されます。IP の非表示は匿名化ではありません。`HIDDEN_TAGS` は OAuth の API 読み取り権限を制限しません。タグで非表示にした端末や Tailscale から削除した端末はすぐに表示されなくなります。データは 90 日間残り、その間に再び現れれば同じ記録を使います。90 日を過ぎると、その端末のイベントと通知も含めて削除します。状態イベントと処理済みの通知は 90 日間保存します。
 
 GeoIP は既定で無効です。有効にすると公開エンドポイント IP を [Country.is](https://country.is/) に送信して国旗を推定する場合があります。API では現在有効なインターフェースを判別できず、VPN・プロキシ・複数のエンドポイントも影響するため、実際の所在地は保証できません。
 
@@ -393,7 +393,7 @@ At deploy time `tools/render-wrangler-config.mjs` builds `wrangler.jsonc` from t
 
 ### Privacy and limitations
 
-D1 stores device names, tags, Tailscale IPs, public endpoint IPs, status, timestamps, and related monitoring data. Hiding IPs does not anonymize data. `HIDDEN_TAGS` does not delete stored records or restrict OAuth API read access.
+D1 stores device names, tags, Tailscale IPs, public endpoint IPs, status, timestamps, and related monitoring data. Hiding IPs does not anonymize data. `HIDDEN_TAGS` does not restrict OAuth API read access. Devices hidden by tag or removed from Tailscale disappear from the bot at once; their records stay for 90 days and are reused if the device returns, then are deleted with their events and alerts. Status events and processed alerts are kept for 90 days.
 
 GeoIP is off by default. If enabled, public endpoint IPs may be sent to [Country.is](https://country.is/) to infer flags. The API cannot identify the active interface; VPNs, proxies, and multiple endpoints can affect results. Flags do not guarantee physical location.
 
