@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const VAR_NAMES = ["ADMIN_USER_ID", "OFFLINE_AFTER", "BOT_LANGUAGE", "TIME_ZONE", "BOT_TITLE", "HIDDEN_TAGS", "GEOIP_ENABLED", "HEALTH_SERVICE"];
+const VAR_NAMES = ["ADMIN_USER_ID", "OFFLINE_AFTER", "BOT_LANGUAGE", "TIME_ZONE", "BOT_TITLE", "HIDDEN_TAGS", "GEOIP_ENABLED", "HEALTH_SERVICE", "TAILSCALE_TAILNET"];
 
 export function renderWranglerConfig(example, env) {
   const config = structuredClone(example);

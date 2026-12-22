@@ -135,24 +135,24 @@ test('status delivery writers preserve terminal/retry fields and fence updates b
   db.exec("INSERT INTO notification_outbox(server_id,check_token,event,payload,created_at) VALUES(1,'writer','down','{}',1)");
   const table = 'notification_outbox';
   db.exec(`UPDATE ${table} SET lease_token='owned',lease_until=100,next_attempt_at=123`);
-  await app.recordDeliveryFailure(env.STATUS_DB, table, { id: 1, attempts: 0 }, 'owned', new SyntaxError('invalid'));
+  await app.recordDeliveryFailure(env.STATUS_DB, { id: 1, attempts: 0 }, 'owned', new SyntaxError('invalid'));
   let row = db.prepare(`SELECT * FROM ${table} WHERE id=1`).get();
   assert.ok(row.failed_at > 0);
   assert.equal(row.next_attempt_at, 123);
   assert.equal(row.lease_token, '');
   db.exec(`UPDATE ${table} SET failed_at=0,lease_token='owned',lease_until=100`);
   const before = now();
-  await app.recordDeliveryFailure(env.STATUS_DB, table, { id: 1, attempts: 1 }, 'owned', { telegramErrorCode: 429, retryAfter: 5, message: 'limited' });
+  await app.recordDeliveryFailure(env.STATUS_DB, { id: 1, attempts: 1 }, 'owned', { telegramErrorCode: 429, retryAfter: 5, message: 'limited' });
   row = db.prepare(`SELECT * FROM ${table} WHERE id=1`).get();
   assert.equal(row.failed_at, 0);
   assert.equal(row.attempts, 2);
   assert.ok(row.next_attempt_at >= before + 5 && row.next_attempt_at <= now() + 5);
   const unchanged = { ...row };
-  await app.markDeliverySent(env.STATUS_DB, table, 1, 'lost');
-  await app.recordDeliveryFailure(env.STATUS_DB, table, row, 'lost', new SyntaxError('stale'));
+  await app.markDeliverySent(env.STATUS_DB, 1, 'lost');
+  await app.recordDeliveryFailure(env.STATUS_DB, row, 'lost', new SyntaxError('stale'));
   assert.deepEqual({ ...db.prepare(`SELECT * FROM ${table} WHERE id=1`).get() }, unchanged);
   db.exec(`UPDATE ${table} SET lease_token='owned',lease_until=100`);
-  await app.markDeliverySent(env.STATUS_DB, table, 1, 'owned');
+  await app.markDeliverySent(env.STATUS_DB, 1, 'owned');
   row = db.prepare(`SELECT * FROM ${table} WHERE id=1`).get();
   assert.ok(row.sent_at > 0);
   assert.equal(row.lease_until, 0);
@@ -523,7 +523,7 @@ test('changed device metadata is saved once and then stops writing', async t => 
   let previous = db.prepare('SELECT * FROM servers').get();
   for (const change of [
     { name: 'renamed.example.ts.net' }, { addresses: ['100.64.0.2'] },
-    { tags: ['tag:server'] }, { os: 'linux' }, { expires: '2030-01-01T00:00:00Z' },
+    { tags: ['tag:server'] }, { os: 'linux' },
     { clientConnectivity: { endpoints: ['8.8.8.8:41641'] } }
   ]) {
     clock += 60000;
@@ -587,7 +587,6 @@ test('unchanged rows stay visible while hidden, removed and reappearing devices 
 
 test('only offline and recovery are sent; legacy auxiliary alerts and inventory changes stay silent', async t => {
   const { db, env, devices, calls } = setup(t);
-  devices[0].expires = new Date((now() + 86400) * 1000).toISOString();
   db.exec("INSERT INTO auxiliary_alerts(alert_key,kind,created_at) VALUES('legacy','sync_lost',1)");
   await app.runScheduledChecks({}, env);
   devices.push({ id: 'n2', name: 'second', connectedToControl: true });

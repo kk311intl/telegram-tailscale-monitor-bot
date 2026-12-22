@@ -61,6 +61,7 @@ jobs:
           HIDDEN_TAGS: ${{ vars.HIDDEN_TAGS }}
           GEOIP_ENABLED: ${{ vars.GEOIP_ENABLED }}
           HEALTH_SERVICE: ${{ vars.HEALTH_SERVICE }}
+          TAILSCALE_TAILNET: ${{ vars.TAILSCALE_TAILNET }}
       # Wrangler prints bindings, variables and the Worker URL; public logs keep only the result lines.
       - name: Apply D1 migrations
         run: |

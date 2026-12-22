@@ -83,8 +83,7 @@ test("Tailscale device input is normalized and bounded", () => {
     clientConnectivity: { endpoints: ["192.168.1.2:41641", "8.8.8.8:41641"] },
     os: "linux",
     connectedToControl: true,
-    lastSeen: "2026-09-20T00:00:00Z",
-    expires: "bad-date"
+    lastSeen: "2026-09-20T00:00:00Z"
   }), {
     id: "node-1",
     displayName: "nas-note",
@@ -95,8 +94,7 @@ test("Tailscale device input is normalized and bounded", () => {
     publicIp: "8.8.8.8",
     os: "linux",
     connectedToControl: true,
-    lastSeen: "2026-09-20T00:00:00Z",
-    expires: ""
+    lastSeen: "2026-09-20T00:00:00Z"
   });
   assert.throws(() => normalizeTailscaleDevice({ id: "node-1" }), /connectedToControl/);
   assert.throws(() => normalizeTailscaleDevice({ connectedToControl: true }), /id/);

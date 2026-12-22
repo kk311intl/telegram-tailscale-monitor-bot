@@ -145,8 +145,6 @@ async function processMessage(message, env, work) {
   });
   if (command === "list") return sendDeviceList(message.chat.id, env, 0);
   if (command === "settings") return telegram(env, "sendMessage", { chat_id: message.chat.id, ...(await settingsView(env)) });
-  const match = text.match(/^\/device(?:@[A-Za-z0-9_]+)?\s+(\d+)$/i);
-  if (match) return sendDeviceDetail(message.chat.id, env, Number(match[1]));
   return telegram(env, "sendMessage", {
     chat_id: message.chat.id,
     text: t(env.BOT_LANGUAGE, "prompt"),
@@ -503,26 +501,25 @@ async function deliverNotification(notification, env) {
   try {
     const payload = JSON.parse(notification.payload);
     await sendStatusNotification(payload, env, syncLease);
-    await markDeliverySent(env.STATUS_DB, 'notification_outbox', notification.id, leaseToken);
+    await markDeliverySent(env.STATUS_DB, notification.id, leaseToken);
   } catch (error) {
-    await recordDeliveryFailure(env.STATUS_DB, 'notification_outbox', notification, leaseToken, error);
+    await recordDeliveryFailure(env.STATUS_DB, notification, leaseToken, error);
     console.error("Status notification failed", safeError(error));
   }
   return true;
   } finally { await releaseLease(env.STATUS_DB, 'sync', syncLease); }
 }
 
-// Table names are fixed by delivery callers, never taken from a payload.
-async function markDeliverySent(db, table, id, leaseToken) {
-  await db.prepare(`UPDATE ${table} SET sent_at = ?, last_error = '', lease_token = '', lease_until = 0
+async function markDeliverySent(db, id, leaseToken) {
+  await db.prepare(`UPDATE notification_outbox SET sent_at = ?, last_error = '', lease_token = '', lease_until = 0
     WHERE id = ? AND sent_at = 0 AND lease_token = ?`).bind(nowSeconds(), id, leaseToken).run();
 }
 
-async function recordDeliveryFailure(db, table, notification, leaseToken, error) {
+async function recordDeliveryFailure(db, notification, leaseToken, error) {
   const plan = notificationFailurePlan(error, notification.attempts, nowSeconds());
   const field = plan.terminal ? 'failed_at' : 'next_attempt_at';
   const timestamp = plan.terminal ? nowSeconds() : plan.nextAttemptAt;
-  await db.prepare(`UPDATE ${table} SET attempts = ?, ${field} = ?, last_error = ?, lease_token = '', lease_until = 0
+  await db.prepare(`UPDATE notification_outbox SET attempts = ?, ${field} = ?, last_error = ?, lease_token = '', lease_until = 0
     WHERE id = ? AND sent_at = 0 AND lease_token = ?`
   ).bind(plan.attempts, timestamp, safeError(error), notification.id, leaseToken).run();
 }
@@ -766,10 +763,6 @@ async function deviceListView(env, requestedPage) {
     parse_mode: "HTML",
     reply_markup: { inline_keyboard: buttons }
   };
-}
-
-async function sendDeviceDetail(chatId, env, id, page = 0) {
-  return telegram(env, "sendMessage", { chat_id: chatId, ...(await deviceDetailView(env, id, page)) });
 }
 
 async function editDeviceDetail(chatId, messageId, env, id, page = 0, warning = "") {

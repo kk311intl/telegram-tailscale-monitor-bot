@@ -83,8 +83,7 @@ export function normalizeTailscaleDevice(value) {
     publicIp: extractPublicEndpoint(value.clientConnectivity?.endpoints),
     os: boundedText(value.os, 64),
     connectedToControl: value.connectedToControl,
-    lastSeen: validDateText(value.lastSeen),
-    expires: validDateText(value.expires)
+    lastSeen: validDateText(value.lastSeen)
   };
 }
 

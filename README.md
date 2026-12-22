@@ -79,7 +79,7 @@ Webhook 工具會隱藏輸入 Bot Token 與同一個 `WEBHOOK_SECRET`，並註�
 
 ### 使用與驗證
 
-僅管理者可在私聊操作：`/start` 查看最近設備資料、`/status` 更新總覽、`/list` 查看列表、`/device ID` 查看詳情、`/settings` 開啟設定。總覽只列出離線設備，完整設備請看列表；兩者每頁 10 台。IP 不顯示，預設按 IP 排序，離線設備始終置頂。
+僅管理者可在私聊操作：`/start` 查看最近設備資料、`/status` 更新總覽、`/list` 查看列表（點選設備看詳情）、`/settings` 開啟設定。總覽只列出離線設備，完整設備請看列表；兩者每頁 10 台。IP 不顯示，預設按 IP 排序，離線設備始終置頂。
 
 總覽的「⚙️ 設定」分為「↕️ 排序依據」與「🏷 標籤篩選」。排序可選 IP、名稱或國家（需開啟 GeoIP）；標籤篩選可點選標籤隱藏或顯示設備，變更後立即同步。設定只在修改時寫入一次 D1。
 
@@ -120,7 +120,7 @@ pnpm exec wrangler deploy --config wrangler.jsonc
 `.github/workflows/deploy.yml` 會在推送與 PR 時執行測試。若要讓它部署，在 repository 建立 `production` environment 並設定 Required reviewers，再加入 repository variable `DEPLOY_ENABLED=true`；推送到 `main` 後，部署會等審核者核准才執行 D1 遷移與 deploy，最後檢查 `/health`。
 
 - Environment secrets：`CLOUDFLARE_API_TOKEN`（只需 Workers Scripts 編輯、D1 編輯與帳戶設定讀取）、`CLOUDFLARE_ACCOUNT_ID`、`D1_DATABASE_ID`、`ADMIN_USER_ID`、`HEALTH_URL`（`https://…/health`）。
-- Environment variables：`WORKER_NAME`、`D1_DATABASE_NAME`，以及需要覆寫時的 `OFFLINE_AFTER`、`BOT_LANGUAGE`、`TIME_ZONE`、`BOT_TITLE`、`HIDDEN_TAGS`、`GEOIP_ENABLED`、`HEALTH_SERVICE`。
+- Environment variables：`WORKER_NAME`、`D1_DATABASE_NAME`，以及需要覆寫時的 `OFFLINE_AFTER`、`BOT_LANGUAGE`、`TIME_ZONE`、`BOT_TITLE`、`HIDDEN_TAGS`、`GEOIP_ENABLED`、`HEALTH_SERVICE`、`TAILSCALE_TAILNET`。
 
 部署時由 `tools/render-wrangler-config.mjs` 以範例與上述值產生 `wrangler.jsonc`。Bot Token、Webhook Secret 與 Tailscale 憑證仍只存在 Worker Secrets。公開 repository 的 Actions 日誌任何人都能看，工作流程只輸出部署結果，不輸出設定值與網址。
 
@@ -213,7 +213,7 @@ Webhook ツールで Bot Token と同じ `WEBHOOK_SECRET` を非表示で入力�
 
 ### 使い方と確認
 
-管理者だけが個人チャットで操作できます。`/start` は最近の端末データ、`/status` は概要を更新、`/list` は一覧、`/device ID` は詳細、`/settings` は設定を表示します。概要にはオフラインの端末だけを表示し、すべての端末は一覧で確認します。どちらも 1 ページ 10 台です。IP は非表示で、既定では IP 順に並び、オフライン端末は常に先頭に表示されます。
+管理者だけが個人チャットで操作できます。`/start` は最近の端末データ、`/status` は概要を更新、`/list` は一覧（端末を押すと詳細）、`/settings` は設定を表示します。概要にはオフラインの端末だけを表示し、すべての端末は一覧で確認します。どちらも 1 ページ 10 台です。IP は非表示で、既定では IP 順に並び、オフライン端末は常に先頭に表示されます。
 
 概要の「⚙️ 設定」には「↕️ 並び順」と「🏷 タグの絞り込み」があります。並び順は IP、名前、国（GeoIP 有効時）から選べます。タグの絞り込みではタグを押して端末の非表示と表示を切り替え、変更はすぐ同期されます。設定は変更時だけ D1 に 1 回書き込みます。
 
@@ -254,7 +254,7 @@ pnpm exec wrangler deploy --config wrangler.jsonc
 `.github/workflows/deploy.yml` はプッシュと PR でテストを実行します。デプロイさせるには、repository に `production` environment を作って Required reviewers を設定し、repository variable `DEPLOY_ENABLED=true` を追加します。`main` へのプッシュ後、レビュアーが承認してから D1 マイグレーションとデプロイを行い、最後に `/health` を確認します。
 
 - Environment secrets：`CLOUDFLARE_API_TOKEN`（Workers Scripts 編集、D1 編集、アカウント設定の読み取りのみ）、`CLOUDFLARE_ACCOUNT_ID`、`D1_DATABASE_ID`、`ADMIN_USER_ID`、`HEALTH_URL`（`https://…/health`）。
-- Environment variables：`WORKER_NAME`、`D1_DATABASE_NAME`、必要に応じて `OFFLINE_AFTER`、`BOT_LANGUAGE`、`TIME_ZONE`、`BOT_TITLE`、`HIDDEN_TAGS`、`GEOIP_ENABLED`、`HEALTH_SERVICE`。
+- Environment variables：`WORKER_NAME`、`D1_DATABASE_NAME`、必要に応じて `OFFLINE_AFTER`、`BOT_LANGUAGE`、`TIME_ZONE`、`BOT_TITLE`、`HIDDEN_TAGS`、`GEOIP_ENABLED`、`HEALTH_SERVICE`、`TAILSCALE_TAILNET`。
 
 デプロイ時に `tools/render-wrangler-config.mjs` が設定例と上記の値から `wrangler.jsonc` を作ります。Bot Token、Webhook Secret、Tailscale の認証情報は Worker Secrets のみに置きます。公開 repository の Actions ログは誰でも見られるため、ワークフローはデプロイ結果だけを出力し、設定値や URL は出しません。
 
@@ -346,7 +346,7 @@ The webhook tool securely prompts for the Bot Token and the same `WEBHOOK_SECRET
 
 ### Usage and verification
 
-Only the administrator can use the bot in a private chat. `/start` shows recent device data, `/status` refreshes the overview, `/list` lists devices, `/device ID` shows details, and `/settings` opens settings. The overview lists offline devices only; the device list shows every device. Both hold ten devices per page. IPs are hidden; devices are sorted by IP by default, and offline devices always stay at the top.
+Only the administrator can use the bot in a private chat. `/start` shows recent device data, `/status` refreshes the overview, `/list` lists devices (tap one for details), and `/settings` opens settings. The overview lists offline devices only; the device list shows every device. Both hold ten devices per page. IPs are hidden; devices are sorted by IP by default, and offline devices always stay at the top.
 
 “⚙️ Settings” on the overview has “↕️ Sort by” and “🏷 Tag filter” pages. Sort by IP, name, or country (with GeoIP enabled); the tag filter hides or shows devices by tag, and changes sync immediately. Settings cost one D1 write only when changed.
 
@@ -387,7 +387,7 @@ Unchanged secrets need no re-entry. Rerun the [webhook tool](tools/Register-Tele
 `.github/workflows/deploy.yml` runs the tests on pushes and pull requests. To let it deploy, create a `production` environment with required reviewers and add the repository variable `DEPLOY_ENABLED=true`. After a push to `main`, the deployment waits for a reviewer's approval before applying D1 migrations and deploying, then checks `/health`.
 
 - Environment secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts edit, D1 edit and account settings read only), `CLOUDFLARE_ACCOUNT_ID`, `D1_DATABASE_ID`, `ADMIN_USER_ID`, `HEALTH_URL` (`https://…/health`).
-- Environment variables: `WORKER_NAME`, `D1_DATABASE_NAME`, and when needed `OFFLINE_AFTER`, `BOT_LANGUAGE`, `TIME_ZONE`, `BOT_TITLE`, `HIDDEN_TAGS`, `GEOIP_ENABLED`, `HEALTH_SERVICE`.
+- Environment variables: `WORKER_NAME`, `D1_DATABASE_NAME`, and when needed `OFFLINE_AFTER`, `BOT_LANGUAGE`, `TIME_ZONE`, `BOT_TITLE`, `HIDDEN_TAGS`, `GEOIP_ENABLED`, `HEALTH_SERVICE`, `TAILSCALE_TAILNET`.
 
 At deploy time `tools/render-wrangler-config.mjs` builds `wrangler.jsonc` from the example and these values. The bot token, webhook secret and Tailscale credentials stay in Worker Secrets only. Actions logs of a public repository are visible to anyone, so the workflow prints only the deployment result, not configuration values or URLs.
 
