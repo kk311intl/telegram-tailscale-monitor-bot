@@ -12,6 +12,6 @@
     "db:remote": "wrangler d1 migrations apply STATUS_DB --remote --config wrangler.jsonc"
   },
   "devDependencies": {
-    "wrangler": "^4.162.0"
+    "wrangler": "^4.176.0"
   }
 }

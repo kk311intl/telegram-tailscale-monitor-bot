@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "tailscale-server-monitor",
   "main": "src/index.js",
-  "compatibility_date": "2026-09-01",
+  "compatibility_date": "2026-12-15",
   "workers_dev": true,
   "keep_vars": true,
   "vars": {

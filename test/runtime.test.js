@@ -24,7 +24,10 @@ function setup(t) {
       values: [], bind(...values) { this.values = values; return this; },
       async all() { return { results: db.prepare(sql).all(...this.values) }; },
       async first() { return db.prepare(sql).get(...this.values); },
-      execute() { return { meta: db.prepare(sql).run(...this.values) }; },
+      execute() {
+        const statement = db.prepare(sql);
+        return /^\s*SELECT/i.test(sql) ? { results: statement.all(...this.values), meta: {} } : { meta: statement.run(...this.values) };
+      },
       async run() { return this.execute(); }
     }; },
     async batch(statements) {
@@ -44,6 +47,62 @@ function setup(t) {
   };
   return { db, env, devices, calls };
 }
+
+test('legacy-row migration removes only port-monitor rows and old health state', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const migration = '0010_remove_legacy_rows.sql';
+  for (const file of readdirSync(new URL('../migrations/', import.meta.url)).sort().filter(file => file < migration)) {
+    db.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
+  }
+  db.exec("INSERT INTO servers(name,host,ports,status,created_at,updated_at) VALUES('legacy','10.0.0.1','22,80,443','up',1,1)");
+  db.exec("INSERT INTO servers(name,host,ports,status,created_at,updated_at) VALUES('node','n1','tailscale','up',1,2)");
+  db.exec("INSERT INTO status_events(server_id,event,created_at) VALUES(1,'down',1),(2,'down',1)");
+  db.exec("INSERT INTO runtime_state(key) VALUES('monitor-health'),('monitor-health-lock'),('settings')");
+  const sql = readFileSync(new URL('../migrations/' + migration, import.meta.url), 'utf8');
+  db.exec(sql);
+  db.exec(sql);
+  assert.deepEqual(db.prepare('SELECT host FROM servers').all().map(row => row.host), ['n1']);
+  assert.deepEqual(db.prepare('SELECT server_id FROM status_events').all().map(row => row.server_id), [2]);
+  assert.deepEqual(db.prepare('SELECT key FROM runtime_state ORDER BY key').all().map(row => row.key), ['settings']);
+});
+
+test('hourly cleanup deletes devices hidden for 90 days with their history', async t => {
+  const { db, env, devices } = setup(t);
+  devices.push({ id: 'n2', name: 'recent.example.ts.net', connectedToControl: true }, { id: 'n3', name: 'stale.example.ts.net', connectedToControl: true });
+  await app.syncTailscaleDevices(env, false);
+  devices.splice(1, 2);
+  await app.syncTailscaleDevices(env, false);
+  const scheduledSeconds = Math.floor(now() / 3600) * 3600 + 17 * 60;
+  db.exec(`UPDATE servers SET updated_at = ${scheduledSeconds - 91 * 86400} WHERE host = 'n3'`);
+  db.exec(`UPDATE servers SET updated_at = ${scheduledSeconds - 89 * 86400} WHERE host = 'n2'`);
+  const stale = db.prepare("SELECT id FROM servers WHERE host = 'n3'").get().id;
+  db.exec(`INSERT INTO status_events(server_id,event,created_at) VALUES(${stale},'down',${scheduledSeconds})`);
+  db.exec(`INSERT INTO notification_outbox(server_id,check_token,event,payload,sent_at,created_at) VALUES(${stale},'stale','down','{}',1,${scheduledSeconds})`);
+  await app.runScheduledChecks({ scheduledTime: scheduledSeconds * 1000 }, env);
+  assert.deepEqual(db.prepare('SELECT host, enabled FROM servers ORDER BY host').all().map(row => [row.host, row.enabled]), [['n1', 1], ['n2', 0]]);
+  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM status_events WHERE server_id = ${stale}`).get().n, 0);
+  assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM notification_outbox WHERE server_id = ${stale}`).get().n, 0);
+});
+
+test('a successful sync releases its lease and clears Tailscale back-off in the same batch', async t => {
+  const { db, env } = setup(t);
+  db.exec("INSERT INTO runtime_state(key, until_at, failures) VALUES('tailscale', 0, 3)");
+  await app.syncTailscaleDevices(env, false);
+  assert.deepEqual({ ...db.prepare("SELECT token, until_at FROM runtime_state WHERE key = 'sync'").get() }, { token: '', until_at: 0 });
+  assert.equal(db.prepare("SELECT failures FROM runtime_state WHERE key = 'tailscale'").get().failures, 0);
+  assert.ok(db.prepare("SELECT until_at FROM runtime_state WHERE key = 'visibility'").get().until_at > now());
+});
+
+test('owner replies are not blocked by a notification holding the send lease', async t => {
+  const { db, env, calls } = setup(t);
+  await app.syncTailscaleDevices(env, false);
+  db.exec("INSERT INTO runtime_state(key, token, until_at) VALUES('telegram-send', 'notification', unixepoch() + 30)");
+  calls.length = 0;
+  await app.processUpdate({ message: { from: { id: 1 }, chat: { id: 1, type: 'private' }, text: '/start' } }, env);
+  assert.deepEqual(calls.map(url => url.split('/').at(-1)), ['sendMessage']);
+  assert.equal(db.prepare("SELECT token FROM runtime_state WHERE key = 'telegram-send'").get().token, 'notification');
+});
 
 test('unused-table migration drops only the legacy tables and can be rerun', t => {
   const db = new DatabaseSync(':memory:');
@@ -1046,7 +1105,8 @@ test('returning home uses cached data without sync writes or background work', a
     message: { chat: { id: 1, type: 'private' }, message_id: 10 }
   } }, env, { waitUntil() { assert.fail('Cached navigation must not start background work'); } });
   assert.deepEqual(calls.map(url => url.split('/').at(-1)), ['answerCallbackQuery', 'editMessageText']);
-  assert.equal(db.prepare('SELECT total_changes() AS n').get().n - before, 4);
+  // Owner replies skip the send lease, so cached navigation writes nothing.
+  assert.equal(db.prepare('SELECT total_changes() AS n').get().n - before, 0);
   assert.deepEqual(db.prepare('SELECT * FROM servers').all(), saved);
 });
 
@@ -1262,7 +1322,7 @@ test('the page indicator only answers its callback without editing or writing vi
     id: 'noop', from: { id: 1 }, data: 'noop', message: { chat: { id: 1, type: 'private' }, message_id: 10 }
   } }, env);
   assert.deepEqual(calls.map(url => url.split('/').at(-1)), ['answerCallbackQuery']);
-  assert.equal(db.prepare('SELECT total_changes() AS n').get().n - before, 2);
+  assert.equal(db.prepare('SELECT total_changes() AS n').get().n - before, 0);
 });
 
 test('scheduled cleanup still runs when notification delivery fails', async t => {
@@ -1320,8 +1380,8 @@ test('owner sorts devices in a sort submenu while offline devices stay on top', 
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM runtime_state WHERE key='settings'").get().n, 0);
   const before = db.prepare('SELECT total_changes() AS n').get().n;
   await press('sort:name');
-  // One settings write plus two Telegram calls with two lease writes each.
-  assert.equal(db.prepare('SELECT total_changes() AS n').get().n - before, 5);
+  // Only the settings row is written; owner replies take no send lease.
+  assert.equal(db.prepare('SELECT total_changes() AS n').get().n - before, 1);
   assert.deepEqual(keyboard(view())[1], [['✓ 名稱', 'sort:name']]);
   assert.deepEqual(await listOrder(env), ['gamma', 'alpha', 'beta']);
   env.GEOIP_ENABLED = 'true';
@@ -1337,7 +1397,8 @@ test('owner sorts devices in a sort submenu while offline devices stay on top', 
   assert.deepEqual(await listOrder(env), ['gamma', 'beta', 'alpha']);
   const unchanged = db.prepare('SELECT total_changes() AS n').get().n;
   await press('sort:country');
-  assert.equal(db.prepare('SELECT total_changes() AS n').get().n - unchanged, 4);
+  // Pressing the current sort again rewrites nothing.
+  assert.equal(db.prepare('SELECT total_changes() AS n').get().n - unchanged, 0);
   // A saved country order falls back to IP while GeoIP is disabled.
   env.GEOIP_ENABLED = 'false';
   assert.deepEqual(await listOrder(env), ['gamma', 'beta', 'alpha']);
@@ -1377,7 +1438,7 @@ test('owner toggles hidden tags in a tag submenu and the filter applies immediat
   // Buttons from older settings messages fall back to the tag submenu without writing.
   const before = db.prepare('SELECT total_changes() AS n').get().n;
   await press('tags:reset');
-  assert.equal(db.prepare('SELECT total_changes() AS n').get().n - before, 4);
+  assert.equal(db.prepare('SELECT total_changes() AS n').get().n - before, 0);
   assert.match(view().text, /標籤篩選/);
 });
 

@@ -160,11 +160,15 @@ async function processCallback(query, env, work) {
     if (query?.id) await telegram(env, "answerCallbackQuery", { callback_query_id: query.id, text: t(env.BOT_LANGUAGE, "unauthorized"), show_alert: true });
     return;
   }
-  try {
-    await telegram(env, "answerCallbackQuery", { callback_query_id: query.id });
-  } catch (error) {
-    if (error.telegramErrorCode !== 400 || !/query is too old|query ID is invalid/i.test(error.message)) throw error;
-  }
+  // Stop the button spinner while the action runs; a stale query ID is not worth a retry.
+  const answered = telegram(env, "answerCallbackQuery", { callback_query_id: query.id }).then(() => null,
+    error => error.telegramErrorCode === 400 && /query is too old|query ID is invalid/i.test(error.message) ? null : error);
+  await runCallbackAction(query, env, work);
+  const answerError = await answered;
+  if (answerError) throw answerError;
+}
+
+async function runCallbackAction(query, env, work) {
   const chatId = query.message.chat.id;
   const messageId = query.message.message_id;
   const data = String(query.data || "");
@@ -217,7 +221,13 @@ export async function runScheduledChecks(event, env) {
   } catch (error) { laterError = error; }
   const scheduledSeconds = Math.floor(Number(event?.scheduledTime || Date.now()) / 1000);
   if (Math.floor(scheduledSeconds / 60) % 60 === 17) {
+    // Devices hidden or removed for 90 days are deleted with their events and notifications.
+    const staleDevices = "SELECT id FROM servers WHERE ports = 'tailscale' AND enabled = 0 AND updated_at < ?";
+    const staleBefore = scheduledSeconds - 90 * 86400;
     await env.STATUS_DB.batch([
+      env.STATUS_DB.prepare(`DELETE FROM status_events WHERE server_id IN (${staleDevices})`).bind(staleBefore),
+      env.STATUS_DB.prepare(`DELETE FROM notification_outbox WHERE server_id IN (${staleDevices})`).bind(staleBefore),
+      env.STATUS_DB.prepare("DELETE FROM servers WHERE ports = 'tailscale' AND enabled = 0 AND updated_at < ?").bind(staleBefore),
       env.STATUS_DB.prepare("DELETE FROM processed_updates WHERE processed_at < ?").bind(scheduledSeconds - 7 * 86400),
       env.STATUS_DB.prepare("DELETE FROM status_events WHERE created_at < ?").bind(scheduledSeconds - 90 * 86400),
       env.STATUS_DB.prepare(`
@@ -281,16 +291,20 @@ async function tailscaleJson(env, fetchImpl, url, init, label) {
 export async function syncTailscaleDevices(env, notify) {
   const lease = await acquireLease(env.STATUS_DB, 'sync', 120);
   if (!lease) throw Object.assign(new Error('設備正在同步，請稍後更新'), { code: "SYNC_BUSY" });
+  let released = false;
   try {
   const fetchedDevices = await fetchTailscaleDevices(env);
   const checkedAt = nowSeconds();
   const syncToken = crypto.randomUUID();
-  const existingQuery = await env.STATUS_DB.prepare(
-    "SELECT * FROM servers WHERE ports = 'tailscale'"
-  ).all();
+  // One round trip reads the stored devices, the last-seen snapshot and the settings.
+  const [existingQuery, visibilityQuery, settingsQuery] = await env.STATUS_DB.batch([
+    env.STATUS_DB.prepare("SELECT * FROM servers WHERE ports = 'tailscale'"),
+    env.STATUS_DB.prepare("SELECT token FROM runtime_state WHERE key = 'visibility'"),
+    env.STATUS_DB.prepare("SELECT token FROM runtime_state WHERE key = 'settings'")
+  ]);
   const existingById = new Map((existingQuery.results || []).map((row) => [String(row.host), row]));
-  const previousSeen = parseLastSeenSnapshot((await readState(env.STATUS_DB, 'visibility')).token);
-  const hiddenTags = new Set((await readSettings(env)).hiddenTags);
+  const previousSeen = parseLastSeenSnapshot(visibilityQuery.results?.[0]?.token);
+  const hiddenTags = new Set(parseSettings(settingsQuery.results?.[0], env).hiddenTags);
   const visibleDevices = fetchedDevices.filter((device) => !hasHiddenTag(device, hiddenTags));
   const devices = visibleDevices.map(device => env.GEOIP_ENABLED === "true"
     ? cachedDeviceCountry(device, parseDevice(existingById.get(device.id)?.last_results))
@@ -314,22 +328,26 @@ export async function syncTailscaleDevices(env, notify) {
   statements.push(env.STATUS_DB.prepare(`UPDATE notification_outbox SET failed_at = ?, last_error = 'device hidden'
     WHERE sent_at = 0 AND failed_at = 0 AND server_id IN (SELECT id FROM servers WHERE ports = 'tailscale' AND enabled = 0)
     AND ${SYNC_FENCE}`).bind(checkedAt, lease));
+  // A successful API read clears the Tailscale back-off inside the same batch.
+  statements.push(env.STATUS_DB.prepare("UPDATE runtime_state SET failures = 0, until_at = 0 WHERE key = 'tailscale' AND (failures != 0 OR until_at != 0)"));
   // A lost fence violates NOT NULL, aborting the whole batch instead of committing a partial snapshot.
   const lastSeenSnapshot = JSON.stringify(devices.map(device => [device.id, device.lastSeen]));
   statements.push(env.STATUS_DB.prepare(`INSERT INTO runtime_state(key, token, until_at)
     VALUES ('visibility', ?, CASE WHEN ${SYNC_FENCE} THEN ? ELSE NULL END)
     ON CONFLICT(key) DO UPDATE SET token = excluded.token, until_at = excluded.until_at`)
     .bind(lastSeenSnapshot, lease, checkedAt + 120));
+  // Releasing the lease last saves a round trip; a failed batch rolls it back and the finally block releases it.
+  statements.push(env.STATUS_DB.prepare("UPDATE runtime_state SET token = '', until_at = 0 WHERE key = 'sync' AND token = ?").bind(lease));
   let results;
   try { results = await env.STATUS_DB.batch(statements); }
   catch (error) {
     if (/NOT NULL constraint failed: runtime_state\.until_at/i.test(String(error.message))) throw new Error('同步已逾時，未套用設備資料');
     throw error;
   }
-  if (Number(results.at(-1)?.meta?.changes) !== 1) throw new Error('同步已逾時，未套用設備資料');
-  await env.STATUS_DB.prepare("UPDATE runtime_state SET failures = 0, until_at = 0 WHERE key = 'tailscale' AND (failures != 0 OR until_at != 0)").run();
+  released = true;
+  if (Number(results.at(-2)?.meta?.changes) !== 1) throw new Error('同步已逾時，未套用設備資料');
   return { devices, queued };
-  } finally { await releaseLease(env.STATUS_DB, 'sync', lease); }
+  } finally { if (!released) await releaseLease(env.STATUS_DB, 'sync', lease); }
 }
 
 function cachedDeviceCountry(device, previous) {
@@ -629,8 +647,12 @@ async function visibleDeviceRows(env) {
 // Settings live in one runtime_state row and are written only when the owner changes them.
 // HIDDEN_TAGS only seeds the hidden tags until the first saved change.
 async function readSettings(env) {
+  return parseSettings(await readState(env.STATUS_DB, 'settings'), env);
+}
+
+function parseSettings(row, env) {
   let saved;
-  try { saved = JSON.parse((await readState(env.STATUS_DB, 'settings')).token || "{}"); } catch { saved = {}; }
+  try { saved = JSON.parse(row?.token || "{}"); } catch { saved = {}; }
   if (!saved || typeof saved !== "object") saved = {};
   const tags = (Array.isArray(saved.hiddenTags) ? saved.hiddenTags : String(env.HIDDEN_TAGS || "").split(","))
     .map(tag => String(tag).trim().toLowerCase()).filter(Boolean);
@@ -822,39 +844,44 @@ async function editOrSend(chatId, messageId, view, env) {
   return telegram(env, "sendMessage", { chat_id: chatId, ...view });
 }
 
+// Replies to the owner go straight out after the cooldown check. Only status notifications
+// take the send lease, so a notification is never sent after its sync or visibility lease lapsed.
 async function telegram(env, method, payload, visibilityLease = '') {
   await checkCooldown(env.STATUS_DB, 'telegram');
+  if (!visibilityLease) return callTelegram(env, method, payload);
   const lease = await acquireLease(env.STATUS_DB, 'telegram-send', 30);
   if (!lease) throw Object.assign(new Error('Telegram 發送中，請稍後重試'), { telegramErrorCode: 429, retryAfter: 1 });
   try {
-    await checkCooldown(env.STATUS_DB, 'telegram');
-    // A freshly acquired send lease needs no renewal; notifications also re-check their sync and visibility leases.
-    const renewed = !visibilityLease ? { meta: { changes: 1 } } : await env.STATUS_DB.prepare(`UPDATE runtime_state SET until_at = unixepoch() + 30
-      WHERE ((key = 'telegram-send' AND token = ?) OR (? != '' AND key = 'sync' AND token = ?))
+    const renewed = await env.STATUS_DB.prepare(`UPDATE runtime_state SET until_at = unixepoch() + 30
+      WHERE ((key = 'telegram-send' AND token = ?) OR (key = 'sync' AND token = ?))
         AND EXISTS (SELECT 1 FROM runtime_state WHERE key = 'telegram-send' AND token = ? AND until_at > unixepoch())
-        AND (? = '' OR (EXISTS (SELECT 1 FROM runtime_state WHERE key = 'sync' AND token = ? AND until_at > unixepoch())
-          AND EXISTS (SELECT 1 FROM runtime_state WHERE key = 'visibility' AND until_at > unixepoch())))
+        AND EXISTS (SELECT 1 FROM runtime_state WHERE key = 'sync' AND token = ? AND until_at > unixepoch())
+        AND EXISTS (SELECT 1 FROM runtime_state WHERE key = 'visibility' AND until_at > unixepoch())
         AND NOT EXISTS (SELECT 1 FROM runtime_state WHERE key = 'telegram' AND until_at > unixepoch())`
-    ).bind(lease, visibilityLease, visibilityLease, lease, visibilityLease, visibilityLease).run();
-    if (Number(renewed.meta?.changes || 0) !== (visibilityLease ? 2 : 1)) {
+    ).bind(lease, visibilityLease, lease, visibilityLease).run();
+    if (Number(renewed.meta?.changes || 0) !== 2) {
       throw Object.assign(new Error('Telegram or notification visibility lease expired'), { telegramErrorCode: 429, retryAfter: 1 });
     }
-    const { response, data } = await requestJson(fetch, `${TELEGRAM_API}/bot${env.BOT_TOKEN}/${method}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload)
-    }, `Telegram ${method}`, API_TIMEOUT_MS);
-    if (!response.ok || !data?.ok) {
-      const error = new Error(`Telegram ${method}: ${data?.description || response.status}`);
-      error.telegramErrorCode = Number(data?.error_code || response.status);
-      error.retryAfter = retrySeconds(data?.parameters?.retry_after ?? response.headers.get('retry-after'), 60);
-      if (error.telegramErrorCode === 429) await setCooldown(env.STATUS_DB, 'telegram', error.retryAfter);
-      throw error;
-    }
-    return data.result;
+    return await callTelegram(env, method, payload);
   } finally {
     await releaseLease(env.STATUS_DB, 'telegram-send', lease);
   }
+}
+
+async function callTelegram(env, method, payload) {
+  const { response, data } = await requestJson(fetch, `${TELEGRAM_API}/bot${env.BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload)
+  }, `Telegram ${method}`, API_TIMEOUT_MS);
+  if (!response.ok || !data?.ok) {
+    const error = new Error(`Telegram ${method}: ${data?.description || response.status}`);
+    error.telegramErrorCode = Number(data?.error_code || response.status);
+    error.retryAfter = retrySeconds(data?.parameters?.retry_after ?? response.headers.get('retry-after'), 60);
+    if (error.telegramErrorCode === 429) await setCooldown(env.STATUS_DB, 'telegram', error.retryAfter);
+    throw error;
+  }
+  return data.result;
 }
 
 async function secureEqual(left, right) {

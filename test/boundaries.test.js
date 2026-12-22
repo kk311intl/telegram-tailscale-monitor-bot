@@ -78,10 +78,12 @@ test("API failure occurs before any device mutation", () => {
   assert.ok(sync.indexOf("await fetchTailscaleDevices(env)") < sync.indexOf("persistTailscaleDevice"));
 });
 
-test("removed API devices are hidden without deleting legacy data", () => {
+test("removed API devices are hidden first and deleted only after 90 days", () => {
   assert.match(source, /UPDATE servers SET enabled = 0/);
   assert.match(source, /ports = 'tailscale'/);
-  assert.doesNotMatch(source, /DELETE FROM servers/);
+  const deletes = source.match(/DELETE FROM servers[^"`]*/g) || [];
+  assert.deepEqual(deletes, ["DELETE FROM servers WHERE ports = 'tailscale' AND enabled = 0 AND updated_at < ?"]);
+  assert.match(source, /const staleBefore = scheduledSeconds - 90 \* 86400/);
 });
 
 test("only Tailscale notifications are drained", () => {

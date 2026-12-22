@@ -26,7 +26,7 @@ test('API body reader and redirect guard work in the native Workers runtime', as
   const destinations = [];
   const mf = new Miniflare(convertV4MiniflareOptions({
     cf: false,
-    compatibilityDate: '2026-09-01',
+    compatibilityDate: '2026-12-15',
     modules: [
       { type: 'ESModule', path: fileURLToPath(new URL('../src/native-test.js', import.meta.url)), contents: worker },
       { type: 'ESModule', path: fileURLToPath(new URL('../src/api-runtime.js', import.meta.url)), contents: runtime }
@@ -73,7 +73,7 @@ test('native D1 preserves status notifications and cached flags after stable pol
   const sent = [];
   const mf = new Miniflare(convertV4MiniflareOptions({
     cf: false,
-    compatibilityDate: '2026-09-01',
+    compatibilityDate: '2026-12-15',
     modules: [{ type: 'ESModule', path: fileURLToPath(new URL('../src/native-status-test.js', import.meta.url)), contents: worker }, ...modules],
     d1Databases: { STATUS_DB: 'native-status-test' },
     durableObjects: { SCHEDULER: { className: 'StatusScheduler', useSQLite: true } },
