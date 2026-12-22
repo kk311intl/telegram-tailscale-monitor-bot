@@ -219,15 +219,11 @@ export async function runScheduledChecks(event, env) {
   if (Math.floor(scheduledSeconds / 60) % 60 === 17) {
     await env.STATUS_DB.batch([
       env.STATUS_DB.prepare("DELETE FROM processed_updates WHERE processed_at < ?").bind(scheduledSeconds - 7 * 86400),
-      env.STATUS_DB.prepare("DELETE FROM pending_actions WHERE expires_at < ?").bind(scheduledSeconds),
       env.STATUS_DB.prepare("DELETE FROM status_events WHERE created_at < ?").bind(scheduledSeconds - 90 * 86400),
       env.STATUS_DB.prepare(`
         DELETE FROM notification_outbox
         WHERE (sent_at > 0 AND sent_at < ?) OR (failed_at > 0 AND failed_at < ?)
-      `).bind(scheduledSeconds - 90 * 86400, scheduledSeconds - 90 * 86400),
-      env.STATUS_DB.prepare(`
-        DELETE FROM auxiliary_alerts WHERE created_at < ?
-      `).bind(scheduledSeconds - 90 * 86400)
+      `).bind(scheduledSeconds - 90 * 86400, scheduledSeconds - 90 * 86400)
     ]);
   }
   if (syncError || laterError) throw syncError || laterError;

@@ -45,6 +45,24 @@ function setup(t) {
   return { db, env, devices, calls };
 }
 
+test('unused-table migration drops only the legacy tables and can be rerun', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const migration = '0009_drop_unused_tables.sql';
+  for (const file of readdirSync(new URL('../migrations/', import.meta.url)).sort().filter(file => file < migration)) {
+    db.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
+  }
+  db.exec("INSERT INTO servers(name,host,ports,status,created_at,updated_at) VALUES('node','n1','tailscale','up',1,2)");
+  db.exec("INSERT INTO pending_actions(admin_id,action,expires_at) VALUES('1','old',1)");
+  db.exec("INSERT INTO auxiliary_alerts(alert_key,kind,created_at) VALUES('legacy','sync_lost',1)");
+  const saved = db.prepare('SELECT * FROM servers').all();
+  const sql = readFileSync(new URL('../migrations/' + migration, import.meta.url), 'utf8');
+  db.exec(sql);
+  db.exec(sql);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('auxiliary_alerts','pending_actions','idx_auxiliary_alerts_due')").get().n, 0);
+  assert.deepEqual(db.prepare('SELECT * FROM servers').all(), saved);
+});
+
 test('write reduction migration preserves devices and their unique identity', t => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
@@ -582,20 +600,18 @@ test('unchanged rows stay visible while hidden, removed and reappearing devices 
   assert.equal(reappeared.status, 'unknown');
   assert.equal(reappeared.consecutive_failures, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM notification_outbox').get().n, 0);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auxiliary_alerts').get().n, 0);
 });
 
-test('only offline and recovery are sent; legacy auxiliary alerts and inventory changes stay silent', async t => {
+test('only offline and recovery are sent; inventory changes stay silent and legacy tables are gone', async t => {
   const { db, env, devices, calls } = setup(t);
-  db.exec("INSERT INTO auxiliary_alerts(alert_key,kind,created_at) VALUES('legacy','sync_lost',1)");
-  await app.runScheduledChecks({}, env);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('auxiliary_alerts','pending_actions')").get().n, 0);
+  // Minute 17 runs the hourly cleanup, which must not touch the dropped tables.
+  await app.runScheduledChecks({ scheduledTime: 17 * 60 * 1000 }, env);
   devices.push({ id: 'n2', name: 'second', connectedToControl: true });
   await app.runScheduledChecks({}, env);
   devices.pop();
   await app.runScheduledChecks({}, env);
   assert.equal(calls.filter(url => url.includes('api.telegram.org')).length, 0);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auxiliary_alerts').get().n, 1);
-  assert.equal(db.prepare("SELECT sent_at FROM auxiliary_alerts WHERE alert_key='legacy'").get().sent_at, 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM runtime_state WHERE key LIKE 'monitor-health%'").get().n, 0);
 });
 
