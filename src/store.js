@@ -1,4 +1,4 @@
-// Shared D1 state: the sync fence, snapshot freshness, owner settings and the latest menu.
+// Shared D1 state: the sync fence, snapshot freshness, owner settings and scheduled message deletions.
 import { readState, nowSeconds } from "./api-runtime.js";
 
 export const SORT_MODES = ["ip", "name", "country"];
@@ -36,13 +36,17 @@ export async function saveSettings(env, settings) {
     ON CONFLICT(key) DO UPDATE SET token = excluded.token`).bind(JSON.stringify(value)).run();
 }
 
-// Records the latest menu as "chatId:messageId" and returns the message ID it replaces in the same chat.
-export async function swapMenu(env, chatId, messageId) {
-  const [before] = await env.STATUS_DB.batch([
-    env.STATUS_DB.prepare("SELECT token FROM runtime_state WHERE key = 'menu'"),
-    env.STATUS_DB.prepare(`INSERT INTO runtime_state(key, token) VALUES ('menu', ?)
-      ON CONFLICT(key) DO UPDATE SET token = excluded.token`).bind(`${chatId}:${messageId}`)
-  ]);
-  const [chat, previous] = String(before.results?.[0]?.token || "").split(":");
-  return chat === String(chatId) && Number(previous) !== messageId ? Number(previous) || 0 : 0;
+// Menus and the commands that opened them stay in the chat for this long after their last use.
+export const MESSAGE_TTL_SECONDS = 600;
+
+export async function scheduleDeletion(env, chatId, messageIds) {
+  const deleteAt = nowSeconds() + MESSAGE_TTL_SECONDS;
+  await env.STATUS_DB.batch(messageIds.map(id => env.STATUS_DB.prepare(`INSERT INTO message_deletions(chat_id, message_id, delete_at)
+    VALUES (?, ?, ?) ON CONFLICT(chat_id, message_id) DO UPDATE SET delete_at = excluded.delete_at`).bind(chatId, id, deleteAt)));
+}
+
+// Only scheduled menus are postponed, so using the button of a status notification never schedules it.
+export async function postponeDeletion(env, chatId, messageId) {
+  await env.STATUS_DB.prepare("UPDATE message_deletions SET delete_at = ? WHERE chat_id = ? AND message_id = ?")
+    .bind(nowSeconds() + MESSAGE_TTL_SECONDS, chatId, messageId).run();
 }

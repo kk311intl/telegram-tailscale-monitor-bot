@@ -160,8 +160,8 @@ export function mainKeyboard(env, page = 0, pages = 1) {
   ] };
 }
 
-export async function sendDeviceList(chatId, env, page) {
-  return sendMenu(chatId, await deviceListView(env, page), env);
+export async function sendDeviceList(chatId, env, page, commandId) {
+  return sendMenu(chatId, await deviceListView(env, page), env, commandId);
 }
 
 export async function editDeviceList(chatId, messageId, env, page) {

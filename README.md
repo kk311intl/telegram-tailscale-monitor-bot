@@ -2,7 +2,7 @@
 
 [中文](#zh-tw) · [日本語](#ja) · [English](#en)
 
-`v1.6.0` · [GPL-3.0-only](LICENSE)
+`v1.7.0` · [GPL-3.0-only](LICENSE)
 
 <a id="zh-tw"></a>
 
@@ -79,7 +79,7 @@ Webhook 工具會隱藏輸入 Bot Token 與同一個 `WEBHOOK_SECRET`，並註�
 
 ### 使用與驗證
 
-僅管理者可在私聊操作：`/start` 查看最近設備資料、`/status` 更新總覽、`/list` 查看列表（點選設備看詳情）、`/settings` 開啟設定。總覽只列出離線設備，完整設備請看列表；兩者每頁 10 台。IP 不顯示，預設按 IP 排序，離線設備始終置頂。重新開啟選單時會刪除上一個選單；超過 48 小時的訊息 Telegram 不允許 Bot 刪除，會改成一行提示。叫出選單的指令訊息也會刪除；狀態通知和其他訊息不會被刪除。
+僅管理者可在私聊操作：`/start` 查看最近設備資料、`/status` 更新總覽、`/list` 查看列表（點選設備看詳情）、`/settings` 開啟設定。總覽只列出離線設備，完整設備請看列表；兩者每頁 10 台。IP 不顯示，預設按 IP 排序，離線設備始終置頂。選單和叫出它的指令會在 10 分鐘後從聊天室刪除，操作選單會重新計時；狀態通知和其他訊息不會被刪除。
 
 總覽的「⚙️ 設定」分為「↕️ 排序依據」與「🏷 標籤篩選」。排序可選 IP、名稱或國家（需開啟 GeoIP）；標籤篩選可點選標籤隱藏或顯示設備，變更後立即同步。設定只在修改時寫入一次 D1。
 
@@ -213,7 +213,7 @@ Webhook ツールで Bot Token と同じ `WEBHOOK_SECRET` を非表示で入力�
 
 ### 使い方と確認
 
-管理者だけが個人チャットで操作できます。`/start` は最近の端末データ、`/status` は概要を更新、`/list` は一覧（端末を押すと詳細）、`/settings` は設定を表示します。概要にはオフラインの端末だけを表示し、すべての端末は一覧で確認します。どちらも 1 ページ 10 台です。IP は非表示で、既定では IP 順に並び、オフライン端末は常に先頭に表示されます。メニューを開き直すと前のメニューは削除されます。48 時間を過ぎたメッセージは Telegram の制限で Bot から削除できないため、1 行の案内に置き換えます。メニューを開いたコマンドのメッセージも削除されます。状態通知とその他のメッセージは削除されません。
+管理者だけが個人チャットで操作できます。`/start` は最近の端末データ、`/status` は概要を更新、`/list` は一覧（端末を押すと詳細）、`/settings` は設定を表示します。概要にはオフラインの端末だけを表示し、すべての端末は一覧で確認します。どちらも 1 ページ 10 台です。IP は非表示で、既定では IP 順に並び、オフライン端末は常に先頭に表示されます。メニューと、それを開いたコマンドは 10 分後にチャットから削除されます。メニューを操作すると時間は数え直されます。状態通知とその他のメッセージは削除されません。
 
 概要の「⚙️ 設定」には「↕️ 並び順」と「🏷 タグの絞り込み」があります。並び順は IP、名前、国（GeoIP 有効時）から選べます。タグの絞り込みではタグを押して端末の非表示と表示を切り替え、変更はすぐ同期されます。設定は変更時だけ D1 に 1 回書き込みます。
 
@@ -346,7 +346,7 @@ The webhook tool securely prompts for the Bot Token and the same `WEBHOOK_SECRET
 
 ### Usage and verification
 
-Only the administrator can use the bot in a private chat. `/start` shows recent device data, `/status` refreshes the overview, `/list` lists devices (tap one for details), and `/settings` opens settings. The overview lists offline devices only; the device list shows every device. Both hold ten devices per page. IPs are hidden; devices are sorted by IP by default, and offline devices always stay at the top. Opening a new menu deletes the previous one; Telegram does not let bots delete messages older than 48 hours, so those are reduced to one line instead. The command that opened the menu is deleted too. Status notifications and your other messages are never deleted.
+Only the administrator can use the bot in a private chat. `/start` shows recent device data, `/status` refreshes the overview, `/list` lists devices (tap one for details), and `/settings` opens settings. The overview lists offline devices only; the device list shows every device. Both hold ten devices per page. IPs are hidden; devices are sorted by IP by default, and offline devices always stay at the top. Menus and the commands that opened them are deleted from the chat after ten minutes; using a menu restarts its timer. Status notifications and your other messages are never deleted.
 
 “⚙️ Settings” on the overview has “↕️ Sort by” and “🏷 Tag filter” pages. Sort by IP, name, or country (with GeoIP enabled); the tag filter hides or shows devices by tag, and changes sync immediately. Settings cost one D1 write only when changed.
 

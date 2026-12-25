@@ -1,51 +1,54 @@
-// Telegram Bot API client with the shared cooldown, the notification send lease and menu replacement.
-import { acquireLease, releaseLease, checkCooldown, setCooldown, retrySeconds, requestJson, safeError, API_TIMEOUT_MS } from "./api-runtime.js";
-import { t } from "./i18n.js";
-import { swapMenu } from "./store.js";
+// Telegram Bot API client with the shared cooldown, the notification send lease and timed menu cleanup.
+import { acquireLease, releaseLease, checkCooldown, setCooldown, retrySeconds, requestJson, nowSeconds, safeError, API_TIMEOUT_MS } from "./api-runtime.js";
+import { scheduleDeletion, postponeDeletion } from "./store.js";
 
 export const TELEGRAM_API = "https://api.telegram.org";
 
 export async function editOrSend(chatId, messageId, view, env) {
   if (messageId) {
     try {
-      return await telegram(env, "editMessageText", { chat_id: chatId, message_id: messageId, ...view });
+      const edited = await telegram(env, "editMessageText", { chat_id: chatId, message_id: messageId, ...view });
+      await keepCleanupQuiet(postponeDeletion(env, chatId, messageId));
+      return edited;
     } catch (error) {
-      if (String(error).includes("message is not modified")) return;
+      if (String(error).includes("message is not modified")) return keepCleanupQuiet(postponeDeletion(env, chatId, messageId));
       if (error.telegramErrorCode !== 400 || !/message to edit not found|message can't be edited/i.test(error.message)) throw error;
     }
   }
   return sendMenu(chatId, view, env);
 }
 
-// Sends a new menu first, then retires the previous one. Status notifications never come through
-// here, so they are never recorded or deleted, even after their button turned them into a view.
-export async function sendMenu(chatId, view, env) {
+// Sends a menu and schedules it, with the command that opened it, for deletion. Status notifications
+// never come through here, so they are never deleted, even after their button turned them into a view.
+export async function sendMenu(chatId, view, env, commandId = 0) {
   const sent = await telegram(env, "sendMessage", { chat_id: chatId, ...view });
-  if (Number.isSafeInteger(sent?.message_id)) {
-    // The new menu is already delivered; a failure here must not make the webhook send it again.
-    try {
-      const previous = await swapMenu(env, chatId, sent.message_id);
-      if (previous) await retireMenu(chatId, previous, env);
-    } catch (error) { console.warn("Previous menu was not removed", safeError(error)); }
-  }
+  const ids = [sent?.message_id, commandId].filter(id => Number.isSafeInteger(id) && id > 0);
+  if (ids.length) await keepCleanupQuiet(scheduleDeletion(env, chatId, ids));
   return sent;
 }
 
-// Removes the owner's command once its menu is delivered; a failure only leaves the command in the chat.
-export async function deleteCommand(chatId, messageId, env) {
-  if (!Number.isSafeInteger(messageId)) return;
-  try { await telegram(env, "deleteMessage", { chat_id: chatId, message_id: messageId }); }
-  catch (error) { console.warn("Command message was not removed", safeError(error)); }
+// The menu is already delivered; a bookkeeping failure must not make the webhook send it again.
+async function keepCleanupQuiet(work) {
+  try { await work; } catch (error) { console.warn("Message cleanup was not scheduled", safeError(error)); }
 }
 
-// Bots cannot delete messages older than 48 hours, but can still edit them down to one line.
-async function retireMenu(chatId, messageId, env) {
+// Runs every minute. Telegram skips messages that are already gone; other failures are retried, except
+// rejections such as messages older than 48 hours, which bots can never delete.
+export async function deleteExpiredMessages(env) {
+  const now = nowSeconds();
+  const { results } = await env.STATUS_DB.prepare(
+    "SELECT message_id FROM message_deletions WHERE chat_id = ? AND delete_at <= ? ORDER BY message_id LIMIT 50"
+  ).bind(Number(env.ADMIN_USER_ID), now).all();
+  if (!results.length) return;
+  const ids = results.map(row => Number(row.message_id));
   try {
-    await telegram(env, "deleteMessage", { chat_id: chatId, message_id: messageId });
+    await telegram(env, "deleteMessages", { chat_id: Number(env.ADMIN_USER_ID), message_ids: ids });
   } catch (error) {
-    if (error.telegramErrorCode !== 400 || /message to delete not found/i.test(error.message)) throw error;
-    await telegram(env, "editMessageText", { chat_id: chatId, message_id: messageId, text: t(env.BOT_LANGUAGE, "menuReplaced") });
+    if (error.telegramErrorCode !== 400) throw error;
+    console.warn("Expired messages cannot be deleted", safeError(error));
   }
+  await env.STATUS_DB.prepare(`DELETE FROM message_deletions WHERE chat_id = ? AND delete_at <= ?
+    AND message_id IN (${ids.map(() => "?").join(", ")})`).bind(Number(env.ADMIN_USER_ID), now, ...ids).run();
 }
 
 // Replies to the owner go straight out after the cooldown check. Only status notifications

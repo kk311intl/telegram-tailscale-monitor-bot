@@ -3,7 +3,7 @@ import { readBoundedText, safeError } from "./api-runtime.js";
 import { claimUpdate, completeUpdate, releaseUpdate } from "./update-lifecycle.js";
 import { t } from "./i18n.js";
 import { visibilityFresh, readSettings, sortModes, saveSettings } from "./store.js";
-import { editOrSend, sendMenu, deleteCommand, telegram } from "./telegram.js";
+import { editOrSend, sendMenu, deleteExpiredMessages, telegram } from "./telegram.js";
 import { syncTailscaleDevices, refreshDeviceCountries, syncWarning } from "./tailscale.js";
 import { drainNotificationOutbox } from "./notifications.js";
 import { refreshDashboard, dashboardView, settingsView, sortView, tagFilterView, mainKeyboard, sendDeviceList, editDeviceList, editDeviceDetail } from "./views.js";
@@ -117,13 +117,10 @@ async function processMessage(message, env, work) {
   if (String(message.chat.id) !== String(env.ADMIN_USER_ID)) return;
   const text = String(message.text || "").trim();
   const command = parseCommand(text);
-  if (["start", "status", "list", "settings"].includes(command)) {
-    if (command === "start") await sendMenu(message.chat.id, await dashboardView(env), env);
-    if (command === "status") await sendMenu(message.chat.id, await refreshDashboard(env, 0, work), env);
-    if (command === "list") await sendDeviceList(message.chat.id, env, 0);
-    if (command === "settings") await sendMenu(message.chat.id, await settingsView(env), env);
-    return deleteCommand(message.chat.id, message.message_id, env);
-  }
+  if (command === "start") return sendMenu(message.chat.id, await dashboardView(env), env, message.message_id);
+  if (command === "status") return sendMenu(message.chat.id, await refreshDashboard(env, 0, work), env, message.message_id);
+  if (command === "list") return sendDeviceList(message.chat.id, env, 0, message.message_id);
+  if (command === "settings") return sendMenu(message.chat.id, await settingsView(env), env, message.message_id);
   return sendMenu(message.chat.id, { text: t(env.BOT_LANGUAGE, "prompt"), reply_markup: mainKeyboard(env) }, env);
 }
 
@@ -194,6 +191,8 @@ export async function runScheduledChecks(event, env) {
     await drainNotificationOutbox(env, 5);
     if (sync) await refreshDeviceCountries(sync.devices, env);
   } catch (error) { laterError = error; }
+  try { await deleteExpiredMessages(env); }
+  catch (error) { console.warn("Expired messages were not deleted", safeError(error)); }
   const scheduledSeconds = Math.floor(Number(event?.scheduledTime || Date.now()) / 1000);
   if (Math.floor(scheduledSeconds / 60) % 60 === 17) {
     // Devices hidden or removed for 90 days are deleted with their events and notifications.
@@ -203,6 +202,8 @@ export async function runScheduledChecks(event, env) {
       env.STATUS_DB.prepare(`DELETE FROM status_events WHERE server_id IN (${staleDevices})`).bind(staleBefore),
       env.STATUS_DB.prepare(`DELETE FROM notification_outbox WHERE server_id IN (${staleDevices})`).bind(staleBefore),
       env.STATUS_DB.prepare("DELETE FROM servers WHERE ports = 'tailscale' AND enabled = 0 AND updated_at < ?").bind(staleBefore),
+      // Past Telegram's 48-hour limit a message can no longer be deleted.
+      env.STATUS_DB.prepare("DELETE FROM message_deletions WHERE delete_at < ?").bind(scheduledSeconds - 2 * 86400),
       env.STATUS_DB.prepare("DELETE FROM processed_updates WHERE processed_at < ?").bind(scheduledSeconds - 7 * 86400),
       env.STATUS_DB.prepare("DELETE FROM status_events WHERE created_at < ?").bind(scheduledSeconds - 90 * 86400),
       env.STATUS_DB.prepare(`

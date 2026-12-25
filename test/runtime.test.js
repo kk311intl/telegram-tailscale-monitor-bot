@@ -122,102 +122,96 @@ function menuHarness(t) {
   const say = (text, messageId) => app.processUpdate({ message: { message_id: messageId, from: { id: 1 }, chat: { id: 1, type: 'private' }, text } }, context.env);
   const press = (data, messageId) => app.processUpdate({ callback_query: { id: 'q', from: { id: 1 }, data,
     message: { message_id: messageId, chat: { id: 1, type: 'private' } } } }, context.env);
-  const saved = () => context.db.prepare("SELECT token FROM runtime_state WHERE key = 'menu'").get()?.token;
+  const pending = () => context.db.prepare('SELECT message_id, delete_at - unixepoch() AS wait FROM message_deletions ORDER BY message_id').all()
+    .map(row => [row.message_id, Math.round(row.wait / 10) * 10]);
+  const expire = (seconds = 600) => context.db.exec(`UPDATE message_deletions SET delete_at = delete_at - ${seconds}`);
   const take = () => sent.splice(0).filter(call => call.method !== 'answerCallbackQuery').map(call => [call.method, call.id]);
-  return { ...context, sent, failures, say, press, saved, take };
+  return { ...context, sent, failures, say, press, pending, expire, take };
 }
 
-test('every new menu is sent before the previous one is deleted', async t => {
-  const { say, saved, take } = menuHarness(t);
-  await say('/start');
-  assert.deepEqual(take(), [['sendMessage', undefined]]);
-  let previous = 101;
-  for (const text of ['/list', '/settings', 'hello', '/start']) {
-    await say(text);
-    assert.deepEqual(take(), [['sendMessage', undefined], ['deleteMessage', previous]]);
-    previous += 1;
-    assert.equal(saved(), `1:${previous}`);
-  }
+test('menus and their commands are deleted together ten minutes later, not immediately', async t => {
+  const { env, say, sent, pending, expire, take } = menuHarness(t);
+  for (const [index, command] of ['/start', '/status', '/list', '/settings@bot'].entries()) await say(command, 10 + index);
+  await say('hello', 20);
+  assert.ok(take().every(([method]) => !/^(delete|edit)/.test(method)));
+  assert.deepEqual(pending(), [10, 11, 12, 13, 101, 102, 103, 104, 105].map(id => [id, 600]));
+  await app.deleteExpiredMessages(env);
+  assert.deepEqual(take(), []);
+  expire();
+  await app.deleteExpiredMessages(env);
+  assert.deepEqual(sent.map(call => [call.method, call.body]), [['deleteMessages', { chat_id: 1, message_ids: [10, 11, 12, 13, 101, 102, 103, 104, 105] }]]);
+  assert.deepEqual(pending(), []);
 });
 
-test('a failed menu send keeps the previous menu', async t => {
-  const { say, saved, take, failures } = menuHarness(t);
-  await say('/start');
-  take();
-  failures.sendMessage = [500, 'Internal Server Error'];
-  await assert.rejects(say('/start'));
-  assert.deepEqual(take(), [['sendMessage', undefined]]);
-  assert.equal(saved(), '1:101');
-});
-
-test('a menu too old to delete is reduced to one line without buttons', async t => {
-  const { say, sent, failures } = menuHarness(t);
-  await say('/start');
-  sent.length = 0;
-  failures.deleteMessage = [400, "Bad Request: message can't be deleted"];
-  await say('/start');
-  assert.deepEqual(sent.map(call => call.method), ['sendMessage', 'deleteMessage', 'editMessageText']);
-  assert.deepEqual(Object.keys(sent[2].body).sort(), ['chat_id', 'message_id', 'text']);
-  assert.equal(sent[2].id, 101);
-});
-
-test('cleanup failures never fail the command', async t => {
-  const { say, saved, take, failures, env } = menuHarness(t);
-  await say('/start');
-  take();
-  failures.deleteMessage = [400, 'Bad Request: message to delete not found'];
-  await say('/start');
-  assert.deepEqual(take(), [['sendMessage', undefined], ['deleteMessage', 101]]);
-  failures.deleteMessage = [400, "Bad Request: message can't be deleted"];
-  failures.editMessageText = [400, 'Bad Request: message to edit not found'];
-  await say('/start');
-  assert.equal(saved(), '1:103');
-  take();
-  env.STATUS_DB.batch = async () => { throw new Error('D1 unavailable'); };
-  await say('/start');
-  assert.deepEqual(take(), [['sendMessage', undefined]]);
-});
-
-test('button views edit in place and a notification is never recorded or deleted', async t => {
-  const { say, press, saved, take, failures } = menuHarness(t);
-  await say('/start');
-  take();
+test('using a menu restarts its ten minutes while a notification is never scheduled', async t => {
+  const { say, press, pending, expire, take, failures } = menuHarness(t);
+  await say('/start', 10);
+  expire(300);
   await press('settings', 101);
   await press('detail:1:0', 50);
-  assert.deepEqual(take(), [['editMessageText', 101], ['editMessageText', 50]]);
-  assert.equal(saved(), '1:101');
-  failures.editMessageText = [400, "Bad Request: message can't be edited"];
-  await press('home', 50);
-  assert.deepEqual(take(), [['editMessageText', 50], ['sendMessage', undefined], ['deleteMessage', 101]]);
-  assert.equal(saved(), '1:102');
-});
-
-test('menu commands are deleted after their menu is sent, other owner messages stay', async t => {
-  const { say, take, failures } = menuHarness(t);
-  let previous;
-  for (const command of ['/start', '/status', '/list', '/settings@bot']) {
-    await say(command, 10);
-    const calls = take().filter(([method]) => method.endsWith('Message'));
-    assert.deepEqual(calls, [['sendMessage', undefined], ...(previous ? [['deleteMessage', previous]] : []), ['deleteMessage', 10]]);
-    previous = (previous || 100) + 1;
-  }
-  await say('hello', 11);
-  await say('/unknown', 12);
-  assert.deepEqual(take(), [['sendMessage', undefined], ['deleteMessage', 104], ['sendMessage', undefined], ['deleteMessage', 105]]);
-  failures.deleteMessage = [400, "Bad Request: message can't be deleted"];
-  await say('/start', 13);
+  assert.deepEqual(pending(), [[10, 300], [101, 600]]);
+  expire(300);
+  failures.editMessageText = [400, 'Bad Request: message is not modified'];
+  await press('home', 101);
+  assert.deepEqual(pending(), [[10, 0], [101, 600]]);
   take();
+  failures.editMessageText = [400, 'Bad Request: message to edit not found'];
+  await press('home', 50);
+  assert.deepEqual(take(), [['editMessageText', 50], ['sendMessage', undefined]]);
+  assert.deepEqual(pending(), [[10, 0], [101, 600], [102, 600]]);
+});
+
+test('expired messages are retried after temporary failures and dropped once Telegram refuses them', async t => {
+  const { db, env, say, pending, expire, take, failures } = menuHarness(t);
+  await say('/start', 10);
+  expire();
+  failures.deleteMessages = [500, 'Internal Server Error'];
+  await assert.rejects(app.deleteExpiredMessages(env));
+  assert.equal(pending().length, 2);
+  failures.deleteMessages = [400, "Bad Request: message can't be deleted"];
+  await app.deleteExpiredMessages(env);
+  assert.deepEqual(pending(), []);
+  db.exec('INSERT INTO message_deletions VALUES(2, 77, 1)');
+  take();
+  await app.deleteExpiredMessages(env);
+  assert.deepEqual(take(), []);
+});
+
+test('scheduling failures never fail the command and a failed send schedules nothing', async t => {
+  const { say, pending, take, failures, env } = menuHarness(t);
   failures.sendMessage = [500, 'Internal Server Error'];
-  await assert.rejects(say('/start', 14));
+  await assert.rejects(say('/start', 10));
+  assert.deepEqual(pending(), []);
+  delete failures.sendMessage;
+  take();
+  env.STATUS_DB.batch = async () => { throw new Error('D1 unavailable'); };
+  await say('/start', 11);
   assert.deepEqual(take(), [['sendMessage', undefined]]);
 });
 
-test('a menu recorded for another chat is ignored', async t => {
-  const { db, say, saved, take } = menuHarness(t);
-  db.exec("INSERT INTO runtime_state(key, token) VALUES('menu', '2:77')");
-  await say('/start');
-  assert.deepEqual(take(), [['sendMessage', undefined]]);
-  assert.equal(saved(), '1:101');
+test('the minute check deletes expired messages even when the sync fails', async t => {
+  const { db, env, calls } = setup(t);
+  db.exec('INSERT INTO message_deletions VALUES(1, 5, 1)');
+  const mocked = globalThis.fetch;
+  globalThis.fetch = async (url, options) => String(url).includes('/devices?') ? response({}, 500) : mocked(url, options);
+  await assert.rejects(app.runScheduledChecks({ scheduledTime: 0 }, env));
+  assert.ok(calls.some(url => url.endsWith('/deleteMessages')));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM message_deletions').get().n, 0);
+});
+
+test('message-deletion migration hands over the tracked menu', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const migration = '0011_message_deletions.sql';
+  for (const file of readdirSync(new URL('../migrations/', import.meta.url)).sort().filter(file => file < migration)) {
+    db.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
+  }
+  db.exec("INSERT INTO runtime_state(key, token) VALUES('menu', '1:345'), ('settings', '{}')");
+  const sql = readFileSync(new URL('../migrations/' + migration, import.meta.url), 'utf8');
+  db.exec(sql);
+  db.exec(sql);
+  assert.deepEqual(db.prepare('SELECT chat_id, message_id FROM message_deletions').all().map(row => [row.chat_id, row.message_id]), [[1, 345]]);
+  assert.deepEqual(db.prepare('SELECT key FROM runtime_state').all().map(row => row.key), ['settings']);
 });
 
 test('unused-table migration drops only the legacy tables and can be rerun', t => {
