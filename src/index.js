@@ -3,7 +3,7 @@ import { readBoundedText, safeError } from "./api-runtime.js";
 import { claimUpdate, completeUpdate, releaseUpdate } from "./update-lifecycle.js";
 import { t } from "./i18n.js";
 import { visibilityFresh, readSettings, sortModes, saveSettings } from "./store.js";
-import { editOrSend, telegram } from "./telegram.js";
+import { editOrSend, sendMenu, telegram } from "./telegram.js";
 import { syncTailscaleDevices, refreshDeviceCountries, syncWarning } from "./tailscale.js";
 import { drainNotificationOutbox } from "./notifications.js";
 import { refreshDashboard, dashboardView, settingsView, sortView, tagFilterView, mainKeyboard, sendDeviceList, editDeviceList, editDeviceDetail } from "./views.js";
@@ -117,20 +117,11 @@ async function processMessage(message, env, work) {
   if (String(message.chat.id) !== String(env.ADMIN_USER_ID)) return;
   const text = String(message.text || "").trim();
   const command = parseCommand(text);
-  if (command === "start") return telegram(env, "sendMessage", {
-    chat_id: message.chat.id,
-    ...(await dashboardView(env))
-  });
-  if (command === "status") return telegram(env, "sendMessage", {
-    chat_id: message.chat.id, ...(await refreshDashboard(env, 0, work))
-  });
+  if (command === "start") return sendMenu(message.chat.id, await dashboardView(env), env);
+  if (command === "status") return sendMenu(message.chat.id, await refreshDashboard(env, 0, work), env);
   if (command === "list") return sendDeviceList(message.chat.id, env, 0);
-  if (command === "settings") return telegram(env, "sendMessage", { chat_id: message.chat.id, ...(await settingsView(env)) });
-  return telegram(env, "sendMessage", {
-    chat_id: message.chat.id,
-    text: t(env.BOT_LANGUAGE, "prompt"),
-    reply_markup: mainKeyboard(env)
-  });
+  if (command === "settings") return sendMenu(message.chat.id, await settingsView(env), env);
+  return sendMenu(message.chat.id, { text: t(env.BOT_LANGUAGE, "prompt"), reply_markup: mainKeyboard(env) }, env);
 }
 
 async function processCallback(query, env, work) {

@@ -1,4 +1,4 @@
-// Shared D1 state: the sync fence, snapshot freshness and owner settings.
+// Shared D1 state: the sync fence, snapshot freshness, owner settings and the latest menu.
 import { readState, nowSeconds } from "./api-runtime.js";
 
 export const SORT_MODES = ["ip", "name", "country"];
@@ -34,4 +34,15 @@ export async function saveSettings(env, settings) {
   const value = { sort: settings.sort, hiddenTags: settings.hiddenTags };
   await env.STATUS_DB.prepare(`INSERT INTO runtime_state(key, token) VALUES ('settings', ?)
     ON CONFLICT(key) DO UPDATE SET token = excluded.token`).bind(JSON.stringify(value)).run();
+}
+
+// Records the latest menu as "chatId:messageId" and returns the message ID it replaces in the same chat.
+export async function swapMenu(env, chatId, messageId) {
+  const [before] = await env.STATUS_DB.batch([
+    env.STATUS_DB.prepare("SELECT token FROM runtime_state WHERE key = 'menu'"),
+    env.STATUS_DB.prepare(`INSERT INTO runtime_state(key, token) VALUES ('menu', ?)
+      ON CONFLICT(key) DO UPDATE SET token = excluded.token`).bind(`${chatId}:${messageId}`)
+  ]);
+  const [chat, previous] = String(before.results?.[0]?.token || "").split(":");
+  return chat === String(chatId) && Number(previous) !== messageId ? Number(previous) || 0 : 0;
 }

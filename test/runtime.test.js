@@ -106,6 +106,100 @@ test('owner replies are not blocked by a notification holding the send lease', a
   assert.equal(db.prepare("SELECT token FROM runtime_state WHERE key = 'telegram-send'").get().token, 'notification');
 });
 
+function menuHarness(t) {
+  const context = setup(t);
+  const sent = [];
+  const failures = {};
+  let nextId = 100;
+  globalThis.fetch = async (url, options) => {
+    const method = String(url).split('/').at(-1);
+    const body = JSON.parse(options.body);
+    sent.push({ method, id: body.message_id, body });
+    const failure = failures[method];
+    if (failure) return response({ ok: false, error_code: failure[0], description: failure[1] }, failure[0]);
+    return response({ ok: true, result: method === 'sendMessage' ? { message_id: nextId += 1 } : true });
+  };
+  const say = text => app.processUpdate({ message: { from: { id: 1 }, chat: { id: 1, type: 'private' }, text } }, context.env);
+  const press = (data, messageId) => app.processUpdate({ callback_query: { id: 'q', from: { id: 1 }, data,
+    message: { message_id: messageId, chat: { id: 1, type: 'private' } } } }, context.env);
+  const saved = () => context.db.prepare("SELECT token FROM runtime_state WHERE key = 'menu'").get()?.token;
+  const take = () => sent.splice(0).filter(call => call.method !== 'answerCallbackQuery').map(call => [call.method, call.id]);
+  return { ...context, sent, failures, say, press, saved, take };
+}
+
+test('every new menu is sent before the previous one is deleted', async t => {
+  const { say, saved, take } = menuHarness(t);
+  await say('/start');
+  assert.deepEqual(take(), [['sendMessage', undefined]]);
+  let previous = 101;
+  for (const text of ['/list', '/settings', 'hello', '/start']) {
+    await say(text);
+    assert.deepEqual(take(), [['sendMessage', undefined], ['deleteMessage', previous]]);
+    previous += 1;
+    assert.equal(saved(), `1:${previous}`);
+  }
+});
+
+test('a failed menu send keeps the previous menu', async t => {
+  const { say, saved, take, failures } = menuHarness(t);
+  await say('/start');
+  take();
+  failures.sendMessage = [500, 'Internal Server Error'];
+  await assert.rejects(say('/start'));
+  assert.deepEqual(take(), [['sendMessage', undefined]]);
+  assert.equal(saved(), '1:101');
+});
+
+test('a menu too old to delete is reduced to one line without buttons', async t => {
+  const { say, sent, failures } = menuHarness(t);
+  await say('/start');
+  sent.length = 0;
+  failures.deleteMessage = [400, "Bad Request: message can't be deleted"];
+  await say('/start');
+  assert.deepEqual(sent.map(call => call.method), ['sendMessage', 'deleteMessage', 'editMessageText']);
+  assert.deepEqual(Object.keys(sent[2].body).sort(), ['chat_id', 'message_id', 'text']);
+  assert.equal(sent[2].id, 101);
+});
+
+test('cleanup failures never fail the command', async t => {
+  const { say, saved, take, failures, env } = menuHarness(t);
+  await say('/start');
+  take();
+  failures.deleteMessage = [400, 'Bad Request: message to delete not found'];
+  await say('/start');
+  assert.deepEqual(take(), [['sendMessage', undefined], ['deleteMessage', 101]]);
+  failures.deleteMessage = [400, "Bad Request: message can't be deleted"];
+  failures.editMessageText = [400, 'Bad Request: message to edit not found'];
+  await say('/start');
+  assert.equal(saved(), '1:103');
+  take();
+  env.STATUS_DB.batch = async () => { throw new Error('D1 unavailable'); };
+  await say('/start');
+  assert.deepEqual(take(), [['sendMessage', undefined]]);
+});
+
+test('button views edit in place and a notification is never recorded or deleted', async t => {
+  const { say, press, saved, take, failures } = menuHarness(t);
+  await say('/start');
+  take();
+  await press('settings', 101);
+  await press('detail:1:0', 50);
+  assert.deepEqual(take(), [['editMessageText', 101], ['editMessageText', 50]]);
+  assert.equal(saved(), '1:101');
+  failures.editMessageText = [400, "Bad Request: message can't be edited"];
+  await press('home', 50);
+  assert.deepEqual(take(), [['editMessageText', 50], ['sendMessage', undefined], ['deleteMessage', 101]]);
+  assert.equal(saved(), '1:102');
+});
+
+test('a menu recorded for another chat is ignored', async t => {
+  const { db, say, saved, take } = menuHarness(t);
+  db.exec("INSERT INTO runtime_state(key, token) VALUES('menu', '2:77')");
+  await say('/start');
+  assert.deepEqual(take(), [['sendMessage', undefined]]);
+  assert.equal(saved(), '1:101');
+});
+
 test('unused-table migration drops only the legacy tables and can be rerun', t => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());

@@ -3,7 +3,7 @@ import { clampInteger, compareTailscaleAddresses, escapeHtml, formatAge, parseLa
 import { nowSeconds } from "./api-runtime.js";
 import { t } from "./i18n.js";
 import { visibilityFresh, readSettings, sortModes } from "./store.js";
-import { editOrSend, telegram } from "./telegram.js";
+import { editOrSend, sendMenu } from "./telegram.js";
 import { syncWarning } from "./tailscale.js";
 
 export const LIST_PAGE_SIZE = 10;
@@ -161,7 +161,7 @@ export function mainKeyboard(env, page = 0, pages = 1) {
 }
 
 export async function sendDeviceList(chatId, env, page) {
-  return telegram(env, "sendMessage", { chat_id: chatId, ...(await deviceListView(env, page)) });
+  return sendMenu(chatId, await deviceListView(env, page), env);
 }
 
 export async function editDeviceList(chatId, messageId, env, page) {
