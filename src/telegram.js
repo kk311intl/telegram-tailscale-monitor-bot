@@ -31,6 +31,13 @@ export async function sendMenu(chatId, view, env) {
   return sent;
 }
 
+// Removes the owner's command once its menu is delivered; a failure only leaves the command in the chat.
+export async function deleteCommand(chatId, messageId, env) {
+  if (!Number.isSafeInteger(messageId)) return;
+  try { await telegram(env, "deleteMessage", { chat_id: chatId, message_id: messageId }); }
+  catch (error) { console.warn("Command message was not removed", safeError(error)); }
+}
+
 // Bots cannot delete messages older than 48 hours, but can still edit them down to one line.
 async function retireMenu(chatId, messageId, env) {
   try {

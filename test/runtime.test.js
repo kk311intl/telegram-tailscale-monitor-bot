@@ -119,7 +119,7 @@ function menuHarness(t) {
     if (failure) return response({ ok: false, error_code: failure[0], description: failure[1] }, failure[0]);
     return response({ ok: true, result: method === 'sendMessage' ? { message_id: nextId += 1 } : true });
   };
-  const say = text => app.processUpdate({ message: { from: { id: 1 }, chat: { id: 1, type: 'private' }, text } }, context.env);
+  const say = (text, messageId) => app.processUpdate({ message: { message_id: messageId, from: { id: 1 }, chat: { id: 1, type: 'private' }, text } }, context.env);
   const press = (data, messageId) => app.processUpdate({ callback_query: { id: 'q', from: { id: 1 }, data,
     message: { message_id: messageId, chat: { id: 1, type: 'private' } } } }, context.env);
   const saved = () => context.db.prepare("SELECT token FROM runtime_state WHERE key = 'menu'").get()?.token;
@@ -190,6 +190,26 @@ test('button views edit in place and a notification is never recorded or deleted
   await press('home', 50);
   assert.deepEqual(take(), [['editMessageText', 50], ['sendMessage', undefined], ['deleteMessage', 101]]);
   assert.equal(saved(), '1:102');
+});
+
+test('menu commands are deleted after their menu is sent, other owner messages stay', async t => {
+  const { say, take, failures } = menuHarness(t);
+  let previous;
+  for (const command of ['/start', '/status', '/list', '/settings@bot']) {
+    await say(command, 10);
+    const calls = take().filter(([method]) => method.endsWith('Message'));
+    assert.deepEqual(calls, [['sendMessage', undefined], ...(previous ? [['deleteMessage', previous]] : []), ['deleteMessage', 10]]);
+    previous = (previous || 100) + 1;
+  }
+  await say('hello', 11);
+  await say('/unknown', 12);
+  assert.deepEqual(take(), [['sendMessage', undefined], ['deleteMessage', 104], ['sendMessage', undefined], ['deleteMessage', 105]]);
+  failures.deleteMessage = [400, "Bad Request: message can't be deleted"];
+  await say('/start', 13);
+  take();
+  failures.sendMessage = [500, 'Internal Server Error'];
+  await assert.rejects(say('/start', 14));
+  assert.deepEqual(take(), [['sendMessage', undefined]]);
 });
 
 test('a menu recorded for another chat is ignored', async t => {
